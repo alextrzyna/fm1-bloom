@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (beta)
+
+- A new identity, `FM-1_2566`: the first one was already another firmware's on The Firmware Hub. Nothing else changed.
+
 ## 0.1 (beta)
 
 The first public version.

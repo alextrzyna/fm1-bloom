@@ -1,7 +1,7 @@
 # BLOOM: nonlinear resonators (strings that bend, gongs that bloom, bowed bowls) and a tape of old voices.
 # Build: ./build.sh   (base/tools/build.py app)
 name = "BLOOM"
-id_prefix = "FM-1_73"
+id_prefix = "FM-1_2566"
 usb_manufacturer = "BLOOM"
 usb_product = "BLOOM FM-1"
 cpu2 = true
