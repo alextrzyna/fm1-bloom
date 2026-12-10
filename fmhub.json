@@ -8,5 +8,6 @@
   "cheat": "https://alextrzyna.github.io/fm1-bloom/manual/",
   "image": "docs/img/screen.png",
   "color": "#5AC8AA",
-  "sounds": "public domain: narration from educational films in the Prelinger Archives (archive.org), listed in app/samples/SOURCES.md; own: the demo track in docs/demo"
+  "sounds": "public domain: narration from educational films in the Prelinger Archives (archive.org), listed in app/samples/SOURCES.md; own: the demo track in docs/demo",
+  "verify": "hub-e499bdc4"
 }
