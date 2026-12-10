@@ -9,7 +9,7 @@ freeze, and tape wow. There is no FM in it.
 
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Demo track](docs/demo/bloom-demo.mp3) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
+**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Try it in the browser](https://alextrzyna.github.io/fm1-bloom/emu/) · [Demo track](docs/demo/bloom-demo.mp3) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
 
 ![BLOOM's screen with four sounds: a bowed gong, a steel string, a glass harp and the tape deck. Each shows sand on a vibrating plate in the sound's own colour.](docs/img/hero.png)
 

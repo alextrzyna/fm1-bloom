@@ -3,7 +3,8 @@
   "displayname": "BLOOM",
   "author": "Alex Trzyna",
   "kinds": "synth",
-  "cheat": "https://github.com/alextrzyna/fm1-bloom/blob/main/app/docs/MANUAL.md",
+  "play": "https://alextrzyna.github.io/fm1-bloom/emu/",
+  "cheat": "https://alextrzyna.github.io/fm1-bloom/manual/",
   "image": "docs/img/screen.png",
   "color": "#5AC8AA",
   "sounds": "public domain: narration from educational films in the Prelinger Archives (archive.org), listed in app/samples/SOURCES.md; own: the demo track in docs/demo"
