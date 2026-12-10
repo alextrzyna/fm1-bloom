@@ -6,5 +6,5 @@
   "cheat": "https://github.com/alextrzyna/fm1-bloom/blob/main/app/docs/MANUAL.md",
   "image": "docs/img/screen.png",
   "color": "#5AC8AA",
-  "sounds": "public domain: narration from educational films in the Prelinger Archives (archive.org), listed in app/samples/SOURCES.md"
+  "sounds": "public domain: narration from educational films in the Prelinger Archives (archive.org), listed in app/samples/SOURCES.md; own: the demo track in docs/demo"
 }

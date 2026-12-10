@@ -9,9 +9,17 @@ freeze, and tape wow. There is no FM in it.
 
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
+**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Demo track](docs/demo/bloom-demo.mp3) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
 
 ![BLOOM's screen with four sounds: a bowed gong, a steel string, a glass harp and the tape deck. Each shows sand on a vibrating plate in the sound's own colour.](docs/img/hero.png)
+
+## Listen
+
+[![Listen to the demo: 2 minutes 19, one MIDI stream, every sound made by BLOOM in a single pass](docs/img/listen.png)](https://github.com/alextrzyna/fm1-bloom/raw/main/docs/demo/bloom-demo.mp3)
+
+Every sound in [the track](docs/demo/bloom-demo.mp3) is BLOOM: the lead, bass, plucked figure, pad, drums, the
+voices and all the effects, from one MIDI stream with no overdubs. The recording comes from the simulator, which
+runs the same firmware code on a computer.
 
 ## What it is
 
@@ -134,6 +142,6 @@ what to build, listened to every round of sounds and the demo track, and decided
 
 ## License
 
-[MPL-2.0](LICENSE), like fm1-base. The voice samples are public domain.
+[MPL-2.0](LICENSE), like fm1-base. The voice samples are public domain. The demo track is my own.
 
 M-VAVE and FM-1 are trademarks of their owners. BLOOM is not affiliated with or endorsed by M-VAVE.
