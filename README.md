@@ -1,0 +1,139 @@
+# BLOOM
+
+**Struck, bowed and blooming resonators, and a tape of old voices, for the M-VAVE FM-1.**
+
+BLOOM replaces the FM-1's FM engine with physical models: strings whose pitch bends with how hard you hit them,
+gongs that bloom into brightness after the strike, bowls and bars you bow by leaning on a key, resonant drums, and
+a tape deck that plays sliced voices from old films. It all runs through a delay that fractures, a room you can
+freeze, and tape wow. There is no FM in it.
+
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+
+**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
+
+![BLOOM's screen with four sounds: a bowed gong, a steel string, a glass harp and the tape deck. Each shows sand on a vibrating plate in the sound's own colour.](docs/img/hero.png)
+
+## What it is
+
+| Model | What it does | Play it |
+|---|---|---|
+| **STRING** | A string that goes sharp when struck hard and settles, with a bridge that buzzes (sitar, tanpura) and a body. Harps, kotos, basses, a clav. | Velocity bends the pitch and brightens the pluck |
+| **GONG** | A plate whose energy moves up into its high modes after the strike, so it blooms. Tam-tams, bell plates, a cathedral. | Hit soft for a tone, hard for the bloom; lean on a key to bow it |
+| **BOWL** | Bowls, bars and glass: a few tuned modes, struck or bowed. Singing bowls, glass harp, vibes, marimba, music box. | Lean on a held key and the bow takes over |
+| **DRUM** | One resonant drum voice with a pitch fall and noise: kicks, snares, 808 bass, zaps. | Velocity |
+| **KIT** | Twelve drums across the octave, one per note. | Any octave: C kick, D snare, F♯ hat, G♯ crash |
+| **TAPE** | Six reels of narration from public-domain films, cut by word. Each key is a word; hold it and the tape runs on. Speed, reverse, tone and wow. | Keys pick the word |
+
+- **67 sounds** in 80 slots, all editable and saved to the FM-1.
+- **Eight resonator voices, ten drum voices and four tape voices**, shared between the two cores of the FM-1's
+  processor.
+- **Velocity and pressure from the FM-1's own keys.** Pressure is the bow.
+- **Fracture delay:** a tempo delay whose repeats can break into pitched grains.
+- **A room** from small to very large, with a freeze on the REC button.
+- **Tape wow** over the whole output, for the sound of an old machine.
+- **A screen that shows the sound:** sand on a vibrating plate (Chladni's figures), thrown about while a note
+  sounds and settling on the lines as it rings down. Each model has its own colour and pattern.
+- **Multitimbral over MIDI:** four parts, the kit and two tape decks at once, each with its own level, pan, room
+  and delay sends, filter and crusher. One FM-1 plays a whole arrangement.
+- **USB audio** both ways, and USB MIDI in and out.
+- **A screen reader** says what is on the screen.
+
+![The boot: grains of sand gather into the name, stand, and are shaken into the first sound's figure](docs/img/boot.png)
+
+## Installing
+
+You install BLOOM at your own risk: it is custom firmware. The installer can put M-VAVE's own firmware back.
+
+1. Open the [installer](https://alextrzyna.github.io/fm1-bloom/install/) in Chrome or Edge on a computer.
+2. Connect the FM-1 with a USB data cable and switch it on.
+3. Press Install and leave it connected until it says it is done.
+
+Or from the command line, with a package from [Releases](https://github.com/alextrzyna/fm1-bloom/releases):
+
+    python3 base/tools/fm1_install.py bloom-X.Y.fwsc
+
+BLOOM keeps its sounds in its own area of the FM-1's memory. Sounds and songs saved by another firmware are not
+read by BLOOM; back them up with that firmware's own tools before you install.
+
+If the FM-1 will not start, hold OCT− while switching it on to reach the update mode, then install again.
+
+## Controls
+
+| Control | What it does |
+|---|---|
+| PRESET | Choose a sound (1 to 80) |
+| ALGO | Change the sound's model (STRING, GONG, BOWL, DRUM, KIT, TAPE) |
+| SELECT, or EDIT | Turn the page: SOUND 1, SOUND 2, FRACTURE, ROOM |
+| Knobs 1 to 4 | The four values named on the screen |
+| OCT− / OCT+ | Octave |
+| REC | Freeze the room, and let it go |
+| SAVE | Save all sounds to the FM-1 (it lights while there are unsaved changes) |
+| MASTER | Volume |
+| Keys | Notes, with velocity; lean on a held key to bow |
+
+The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list and the MIDI implementation.
+
+## Limits to know about
+
+- No pitch bend, sustain pedal or arpeggiator yet.
+- The per-part filter, crusher and sends are reached over MIDI only; the panel edits one sound.
+- No Bluetooth MIDI in this build.
+- A few sounds are imperfect: THAI GONG rings mostly at its fifth, and BEND STEEL goes sharp on hard high notes.
+- Only tested on one FM-1 so far. Tell me what yours does.
+
+## Roadmap
+
+- **Your own voices without rebuilding:** a web page that takes the WAVs you drop on it, cuts and packs them, and
+  sends them to the FM-1 over USB. Today, changing the reels means rebuilding the firmware
+  ([how](app/samples/SOURCES.md)), and about 27 seconds fit.
+- Pitch bend, sustain pedal and an arpeggiator.
+- The per-part filter, crusher and sends on the panel.
+
+## Building and testing
+
+    git clone --recursive https://github.com/alextrzyna/fm1-bloom
+    cd fm1-bloom
+    ./build.sh --host            # the simulator: app/build/host/bloom_host
+    sh tests/run_tests.sh        # the engine's tests, then the whole firmware in the simulator
+    ./build.sh                   # the package: app/build/bloom.fwsc (JieLi toolchain: see base/README.md)
+
+The simulator plays a script of MIDI and writes the sound and the screen to files, so you can work on BLOOM without
+an FM-1:
+
+    python3 app/tools/demo.py --script /tmp/demo.txt
+    app/build/host/bloom_host /tmp/demo.txt /tmp/out      # /tmp/out/demo.wav
+
+| Where | What |
+|---|---|
+| `app/app.c` | The instrument: keys, knobs, screen, MIDI |
+| `app/dsp/res.c` | The resonators: strings, gongs, bowls, drums |
+| `app/dsp/fx.c` | Chorus, fracture delay, room, tape |
+| `app/dsp/tape.c` | The tape deck |
+| `app/samples/` | The reels and [where they come from](app/samples/SOURCES.md); `tools/reels.py` packs your own |
+| `app/tools/presets.py` | The sounds |
+| `app/tools/partials.py`, `tuning_audit.py` | What each sound really sounds, against the key pressed |
+| `base/` | [fm1-base](https://github.com/charlesvestal/fm1-base), the platform, as a submodule |
+
+## Credits
+
+- Built on [fm1-base](https://github.com/charlesvestal/fm1-base) by Charles Vestal and
+  [felucca-bsp](https://github.com/hugelton/felucca-bsp), which come from
+  [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (Hügelton Instruments). They made custom firmware
+  for the FM-1 possible.
+- The voices are narration from public-domain educational films in the
+  [Prelinger Archives](https://archive.org/details/prelinger), listed in [SOURCES.md](app/samples/SOURCES.md).
+- The models come from published research: the tension-modulated string (Tolonen, Välimäki and Karjalainen, 2000),
+  passive nonlinear filters for gongs and cymbals (Pierce and Van Duyne, 1997), and banded waveguides for bowed
+  bars and bowls (Essl and Cook, 1999). The screen draws Chladni's figures.
+- The screen font is Barlow (SIL Open Font License), from fm1-base.
+
+## AI-assisted development
+
+BLOOM was built with AI agents (Claude) writing most of the code, tests and documents under my direction. I chose
+what to build, listened to every round of sounds and the demo track, and decided what stayed.
+
+## License
+
+[MPL-2.0](LICENSE), like fm1-base. The voice samples are public domain.
+
+M-VAVE and FM-1 are trademarks of their owners. BLOOM is not affiliated with or endorsed by M-VAVE.

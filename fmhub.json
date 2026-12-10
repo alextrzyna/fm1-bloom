@@ -1,0 +1,10 @@
+{
+  "what": "Physical models instead of FM: strings that bend with how hard you hit, gongs that bloom, bowls and bars you bow by leaning on a key, drums, and a tape deck of old film voices, through a fracturing delay, a freezable room and tape wow. Four parts, a kit and two tape decks play at once over MIDI.",
+  "displayname": "BLOOM",
+  "author": "Alex Trzyna",
+  "kinds": "synth",
+  "cheat": "https://github.com/alextrzyna/fm1-bloom/blob/main/app/docs/MANUAL.md",
+  "image": "docs/img/screen.png",
+  "color": "#5AC8AA",
+  "sounds": "public domain: narration from educational films in the Prelinger Archives (archive.org), listed in app/samples/SOURCES.md"
+}

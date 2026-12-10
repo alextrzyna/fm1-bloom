@@ -1,0 +1,8 @@
+[
+ {"name": "STARS", "file": "stars.wav", "slices": [0.0, 1.08, 1.4, 1.62, 1.76, 1.96, 3.24, 3.42, 3.74, 3.98, 4.12, 4.28, 4.38, 4.54, 4.76], "words": ["Boy,", "just", "look", "at", "those", "stars.", "You", "almost", "feel", "as", "if", "you", "could", "touch", "them."]},
+ {"name": "SUMMER", "file": "summer.wav", "slices": [0.0, 0.2, 0.82, 1.1, 1.3, 1.58, 1.9, 2.54, 2.66, 2.94, 3.1, 3.2, 3.5], "words": ["It", "seems", "like", "the", "summer", "just", "started.", "the", "end", "of", "the", "summer", "came."]},
+ {"name": "POND", "file": "pond.wav", "slices": [0.0, 0.32, 0.56, 0.84, 1.26, 1.52, 1.76, 2.0, 2.3, 2.8, 2.96, 3.14, 3.3, 3.84, 4.02, 4.18], "words": ["Then", "the", "whole", "pond", "seems", "to", "burst", "into", "song.", "Now", "you", "see", "him,", "now", "you", "don't."]},
+ {"name": "FRIENDS", "file": "friends.wav", "slices": [0.0, 0.22, 0.32, 0.42, 0.82, 1.42, 3.12, 3.46, 3.72, 4.1, 4.54, 4.86], "words": ["There", "was", "a", "goat", "called", "Buttons.", "All", "these", "animals", "became", "their", "friends."]},
+ {"name": "EARTH", "file": "earth.wav", "slices": [0.0, 0.46, 0.74, 1.06, 1.22, 1.36, 1.64, 2.12, 2.36], "words": ["It's", "time", "for", "you", "to", "visit", "your", "mother", "earth."]},
+ {"name": "SPRING", "file": "spring.wav", "slices": [0.0, 0.24, 0.76, 0.9, 1.94, 2.18, 2.52, 3.02, 3.2, 3.5, 4.14, 4.48], "words": ["Another", "year,", "another", "spring,", "and", "spring", "is", "the", "beginning", "of", "many", "things."]}
+]

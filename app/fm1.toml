@@ -1,0 +1,20 @@
+# BLOOM: nonlinear resonators (strings that bend, gongs that bloom, bowed bowls) and a tape of old voices.
+# Build: ./build.sh   (base/tools/build.py app)
+name = "BLOOM"
+id_prefix = "FM-1_73"
+usb_manufacturer = "BLOOM"
+usb_product = "BLOOM FM-1"
+cpu2 = true
+cpu2_fallback = true
+o2 = ["dsp/res.c", "dsp/fx.c", "dsp/tape.c"]
+words = "words.tsv"
+licence = "MPL-2.0"
+author = "Alex Trzyna"
+tagline = "Struck, bowed and blooming resonators, and a tape of old voices"
+description = "BLOOM turns the M-VAVE FM-1 into an instrument of physical models: strings whose pitch bends with how hard they are hit, gongs that bloom into brightness, bowls and bars you bow by leaning on a key, resonant drums and a kit. A tape deck plays sliced voices from old public-domain films, and everything runs through a fracturing delay, a freezable room and tape wow. Four parts, a kit and two tape decks play at once over MIDI, so one FM-1 can perform a whole track."
+tags = ["synth", "sampler", "ambient", "experimental"]
+install = "https://alextrzyna.github.io/fm1-bloom/install/"
+site = "https://alextrzyna.github.io/fm1-bloom/"
+repo = "https://github.com/alextrzyna/fm1-bloom"
+screenshot = "docs/img/screen.png"
+credits = "Built on fm1-base and felucca-bsp, from Felucca by Leo Kuroshita (Hügelton Instruments); the voices are from public-domain films in the Prelinger Archives."

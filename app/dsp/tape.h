@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* TAPE: reels of recorded sound kept in the firmware (8-bit mu-law at a third of the output's rate, the band of a worn
+ * cassette), cut into slices. A deck plays them: deck 0 a slice a key (as recorded, or all at one speed), deck 1 one
+ * slice at the pitch of the key (60: as recorded). Forwards or backwards, held or to the slice's end. */
+#pragma once
+#include <stdint.h>
+#include "res.h"
+
+#define TAPE_DECKS 3u               /* 0: slices (MIDI channel 5)  1: one slice at the key's pitch (channel 6)  2: the panel's, slices */
+enum { TP_REEL, TP_SLICE, TP_SPEED, TP_REVERSE, TP_TONE, TP_LEVEL, TP_PAN, TP_ROOM, TP_ECHO, TP_ONESHOT, TP_CLEAN, TP_N };   /* CLEAN: past the tape's wow and hiss, not through them */
+
+void tape_init(void);
+uint32_t tape_reels(void);
+const char *tape_reel_name(uint32_t reel);
+uint32_t tape_slices(uint32_t reel);
+/* a deck's settings, 0..127 each. SPEED: 64 as recorded, a semitone a step. TONE: 127 open. LEVEL: 100 as recorded */
+void tape_set(uint32_t deck, uint32_t what, uint32_t v);
+void tape_note_on(uint32_t deck, uint32_t note, uint32_t vel);   /* decks 0 and 2: note 36 (the panel's: 53, its first key) the first slice */
+void tape_note_off(uint32_t deck, uint32_t note);
+void tape_all_off(void);
+uint32_t tape_active(void);
+void tape_render(res_bus_t *bus, uint32_t n);        /* added: b, d the two sides; c the room's; e the delay's */
