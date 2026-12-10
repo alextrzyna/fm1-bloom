@@ -8,7 +8,7 @@ and the wobble of an old tape machine. There is no FM in it.
 ![BLOOM's screen with four sounds: a bowed gong, a steel string, a glass harp and the tape deck, each as sand on a vibrating plate in its own colour](img/hero.png "Four of BLOOM's sounds on the FM-1's screen")
 
 [Listen to the demo](img/bloom-demo.mp3): two minutes of music from one MIDI stream, every sound made by BLOOM in
-a single pass, with no overdubs.
+a single pass, with no overdubs. Or [watch it on YouTube](https://www.youtube.com/watch?v=eA-KV1zMHdk), with BLOOM's screen moving to the music.
 
 This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.
 
