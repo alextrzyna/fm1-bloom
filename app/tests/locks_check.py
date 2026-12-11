@@ -56,4 +56,12 @@ rev = rms(e, t(1.0), t(1.3)) / rms(a, t(1.0), t(1.3))
 nxt = rms(e, t(2.05), t(2.4)) / rms(a, t(2.05), t(2.4))
 print("locks: the tape before the locked step %s; the locked slice differs by %.2f, the next step by %.3f" % ("the same" if same else "DIFFERENT", rev, nxt))
 bad += (not same) or rev < 0.5 or nxt > 0.15   # (the room still holds a little of the slice before it)
+
+# another sound on a step (tests/locks_swap_a.txt, _b): the ninth step plays a bowl in place of the track's string
+a, _ = load(d + "/swap_a.wav"); b, _ = load(d + "/swap_b.wav")
+same = a[:t(0.95)] == b[:t(0.95)]
+e = [x - y for x, y in zip(b, a)]
+other = rms(e, t(1.0), t(1.3)) / rms(a, t(1.0), t(1.3))
+print("locks: another sound: before the step %s; the step differs by %.2f" % ("the same" if same else "DIFFERENT", other))
+bad += (not same) or other < 0.5
 sys.exit(1 if bad else 0)

@@ -385,15 +385,23 @@ static int sq_step_lock(uint32_t pat, uint32_t trk, uint32_t step, uint32_t lane
     const sq_locks_t *l = &sq.locks[pat % SQ_PATS];
     const uint32_t idx = (trk % SQ_TRACKS) * SQ_STEPS + step % SQ_STEPS, n = l->n < SQ_LOCKS ? l->n : SQ_LOCKS;
     const uint8_t *base;
-    uint32_t i, k;
+    uint32_t i, k, swap = 255u;
     for (i = 0; i < n; i++)
         if (lk_idx(l->rec[i]) == idx && lk_lane(l->rec[i]) == lane)
             break;
     if (i == n)
         return 0;
     base = trk == SQ_KIT ? res_kit_patch(lane) : res_part_patch_now(trk);
+    if (trk < SQ_KIT && base[R_MODEL] < RES_KIT)         /* another sound for the step: at the track's own room send */
+        for (k = i; k < n; k++)
+            if (lk_idx(l->rec[k]) == idx && (l->rec[k][1] >> 1 & 15u) == LK_SOUND && bank[(l->rec[k][2] & 127u) % NPATCH][R_MODEL] < RES_KIT) {
+                swap = base[R_SPACE];
+                base = bank[(l->rec[k][2] & 127u) % NPATCH];
+            }
     for (k = 0; k < RES_PATCH; k++)
         lk->sound[k] = trk == SQ_TAPE ? 0u : base[k];
+    if (swap < 255u)
+        lk->sound[R_SPACE] = (uint8_t)swap;
     if (trk == SQ_TAPE)                                  /* the tape: [R_DECAY] says which of tone, speed, reverse are locked */
         lk->sound[R_MODEL] = RES_TAPE;
     lk->pan = lk->space = lk->echo = -1;
@@ -1686,9 +1694,17 @@ static void step_key_up(uint32_t now)
 /* The held step's locks. What a track's steps can lock: tracks 1 to 4 the seven settings of their sound (a kit or a
  * tape sound has none of its own) and, from track 2, pan, room and echo (a drum has no echo); the kit the chosen
  * drum's seven, its pan and its room; the tape tone, speed and reverse, pan, room and echo. */
-static const uint8_t *lock_patch(void)       /* the sound the held step plays: the track's (the kit: the chosen drum's) */
+static int lock_swap(void)                   /* the held step plays another sound: which (-1: the track's) */
 {
-    return TRK == SQ_KIT ? res_kit_patch(ui.lane) : bank[sq.patch[TRK] % NPATCH];
+    const uint8_t *own = bank[sq.patch[TRK] % NPATCH];
+    const int v = TRK < SQ_KIT && own[R_MODEL] < RES_KIT ? lk_get(sq_patn % SQ_PATS, TRK, ui.st_idx, 0u, LK_SOUND) : -1;
+    return v >= 0 && bank[(uint32_t)v % NPATCH][R_MODEL] < RES_KIT ? v % (int)NPATCH : -1;
+}
+
+static const uint8_t *lock_patch(void)       /* the sound the held step plays: the track's (the kit: the chosen drum's), or its own */
+{
+    const int sw = lock_swap();
+    return TRK == SQ_KIT ? res_kit_patch(ui.lane) : bank[sw >= 0 ? (uint32_t)sw : sq.patch[TRK] % NPATCH];
 }
 
 static int lock_has(uint32_t what)           /* the chosen track's steps can lock it */
@@ -1700,6 +1716,8 @@ static int lock_has(uint32_t what)           /* the chosen track's steps can loc
         return TRK != 0u;
     if (what == LK_ECHO)
         return TRK != 0u && TRK != SQ_KIT && m != RES_DRUM;
+    if (what == LK_SOUND)                    /* (a kit or a tape sound's track plays that, on every step) */
+        return TRK < SQ_KIT && bank[sq.patch[TRK] % NPATCH][R_MODEL] < RES_KIT;
     return 0;
 }
 
@@ -1741,6 +1759,41 @@ static void lock_knob(uint32_t k, int32_t e) /* a knob of a lock page: the lock 
         if (lk_set(pat, TRK, ui.st_idx, lane, (uint32_t)what, (uint32_t)v) < 0) {
             app_say("LOCKS", "FULL");
             return;
+        }
+    }
+    sq_changed();
+    ui.rows |= (uint8_t)(1u << TRK);
+    ui.redraw = 1;
+}
+
+static void lock_sound(int32_t e)            /* PRESET with a step held: the step plays another sound; with GLO held, the track's again */
+{
+    const uint32_t pat = sq_patn % SQ_PATS;
+    sq_step_t *s = step_at(ui.st_idx);
+    int32_t v, i;
+    ui.st_used = 1;
+    if (!lock_has(LK_SOUND) || (!step_has(s) && !step_put(s)))
+        return;
+    if (plat_buttons() >> B_GLO & 1u)
+        lk_del(pat, TRK, ui.st_idx, 0u, LK_SOUND);
+    else {
+        v = lock_swap() >= 0 ? lock_swap() : (int32_t)(sq.patch[TRK] % NPATCH);
+        for (; e != 0; e += e > 0 ? -1 : 1)  /* a step each: the next sound that way which is not a kit or a tape */
+            for (i = 0; i < (int32_t)NPATCH; i++) {
+                v = (v + (e > 0 ? 1 : (int32_t)NPATCH - 1)) % (int32_t)NPATCH;
+                if (bank[v][R_MODEL] < RES_KIT)
+                    break;
+            }
+        if (lk_set(pat, TRK, ui.st_idx, 0u, LK_SOUND, (uint32_t)v) < 0) {
+            app_say("LOCKS", "FULL");
+            return;
+        }
+        {
+            char nm[11];
+            for (i = 0; i < 10; i++)
+                nm[i] = (char)bank[v][RES_NAME + (uint32_t)i];
+            nm[10] = 0;
+            app_say("STEP SOUND", nm);
         }
     }
     sq_changed();
@@ -2053,7 +2106,9 @@ static void input(void)
         }
     }
     if ((e = plat_enc(EN_PRESET)) != 0) {
-        if (TRK == SQ_TAPE) {                /* the tape track: the next TAPE patch that way (its reel and how it plays) */
+        if (ui.seqv && !ui.song && !sq_rec && ui.st_key != 255u)   /* a step held: the sound that step plays */
+            lock_sound(e);
+        else if (TRK == SQ_TAPE) {                /* the tape track: the next TAPE patch that way (its reel and how it plays) */
             uint32_t n = cur, i;
             for (i = 0; i < NPATCH; i++) {
                 n = (n + (e > 0 ? 1u : NPATCH - 1u)) % NPATCH;

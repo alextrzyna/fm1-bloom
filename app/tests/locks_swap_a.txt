@@ -1,0 +1,35 @@
+# a step that plays another sound: PRESET turned with the step held (tests/locks_check.py: against locks_swap_a,
+# where the lock is cleared again)
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 3
+wait 60
+expect track 4
+tapkey w0
+tapkey w8
+expect steps 2
+key w8 down 100
+wait 100
+expect lockv12 -1
+turn PRESET -23
+wait 100
+expect lockv12 3
+expect steplocks 1
+tap EDIT
+wait 60
+tap OCT-
+wait 60
+key w8 up
+wait 100
+expect steps 2
+expect locks 0
+expect patch 27
+wait 800
+wav swap_a.wav
+tap PLAY
+wait 2550
+tap PLAY
+wait 800
+wavstop

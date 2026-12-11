@@ -45,6 +45,8 @@ run locks_kit_a build/host/locks
 run locks_kit_b build/host/locks
 run locks_tape_a build/host/locks
 run locks_tape_b build/host/locks
+run locks_swap_a build/host/locks
+run locks_swap_b build/host/locks
 python3 tests/locks_check.py build/host/locks
 run leave build/host/leave
 "$PY" tests/leave_check.py build/host/leave/leave.png

@@ -1,0 +1,120 @@
+# a step that plays another sound: PRESET turned with the step held (tests/locks_check.py: against locks_swap_a,
+# where the lock is cleared again)
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 3
+wait 60
+expect track 4
+tapkey w0
+tapkey w8
+expect steps 2
+key w8 down 100
+wait 100
+expect lockv12 -1
+turn PRESET -23
+wait 100
+expect lockv12 3
+expect steplocks 1
+wait 1
+wait 60
+key w8 up
+wait 100
+expect steps 2
+expect locks 1
+expect patch 27
+wait 800
+wav swap_b.wav
+tap PLAY
+wait 2550
+tap PLAY
+wait 800
+wavstop
+# the sounds a step can take: not a kit, not a tape (from 49: 50 51 52 53, then 55 as 54 is a kit; past 63: 68)
+turn ALGO -2
+wait 60
+expect track 2
+expect patch 49
+key w4 down 100
+wait 100
+turn PRESET 5
+wait 100
+expect lockv12 54
+turn PRESET 9
+wait 100
+expect lockv12 67
+# GLO and PRESET: the step plays the track's sound again
+press GLO
+wait 60
+turn PRESET 1
+wait 100
+release GLO
+wait 60
+expect lockv12 -1
+turn PRESET 5
+wait 100
+turn PRESET -1
+wait 100
+expect lockv12 52
+# its locks are the other sound's now: 53 (54 on the panel) is a drum
+tap EDIT
+wait 60
+expect lockpg 1
+turn K1 -120
+wait 60
+expect lockv0 0
+key w4 up
+wait 100
+expect patch 49
+expect locks 3
+# the kit and the tape have no other sound to take
+turn ALGO 3
+wait 60
+expect track 5
+key w0 down 100
+wait 100
+turn PRESET 3
+wait 100
+expect lockv12 -1
+key w0 up
+wait 100
+turn ALGO 1
+wait 60
+key w0 down 100
+wait 100
+turn PRESET 3
+wait 100
+expect lockv12 -1
+key w0 up
+wait 100
+expect locks 3
+# the track's own sound made a kit: its steps' locks stay in the list, are not shown, and it plays
+turn ALGO -4
+wait 60
+expect track 2
+tap EDIT
+wait 100
+expect view 0
+turn ALGO 1
+wait 100
+expect model 4
+tap SEQ
+wait 100
+expect locks 3
+key w4 down 100
+wait 100
+tap EDIT
+wait 60
+expect lockpg 0
+turn PRESET 2
+wait 100
+expect lockv12 52
+key w4 up
+wait 100
+tap PLAY
+wait 2200
+expect playing 1
+tap PLAY
+wait 300
+expect locks 3
