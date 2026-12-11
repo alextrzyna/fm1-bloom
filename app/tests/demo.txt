@@ -1,0 +1,66 @@
+# the demo: HOME and the fifth white key open a song that is in the firmware; it is never saved, and the four
+# projects are as they were
+master 4096
+wait 2800
+tap SEQ
+wait 100
+tapkey w0
+tapkey w8
+wait 9000
+expect unsaved 0
+expect notes 2
+expect store_tries 2
+press HOME
+tapkey w4
+release HOME
+wait 500
+expect project 5
+expect tempo 97
+expect notes 0
+tap SEQ
+wait 100
+expect songmode 2
+expect bars 32
+tap SEQ
+wait 100
+turn SELECT 1
+wait 100
+expect pattern 2
+expect notes 12
+# changed: it is not kept
+tapkey w1
+wait 100
+expect notes 13
+wait 9000
+expect unsaved 0
+expect store_tries 2
+press HOME
+tapkey w0
+release HOME
+wait 500
+expect project 1
+expect notes 2
+expect tempo 120
+press HOME
+tapkey w4
+release HOME
+wait 500
+turn SELECT 1
+wait 100
+expect notes 12
+# it plays, as a song, and stops at the end of it
+turn SELECT -1
+wav demo.wav
+tap PLAY
+wait 12000
+expect playing 1
+expect song 2
+tap PLAY
+wavstop
+# a restart is on the project of its own that was open
+reboot
+wait 2800
+tap SEQ
+wait 100
+expect project 1
+expect notes 2

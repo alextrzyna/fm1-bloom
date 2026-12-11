@@ -1,0 +1,20 @@
+# a track panned left sounds on the left
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 1
+wait 60
+tap ENV
+turn K1 -32
+wait 100
+expect mix1 0
+tap ENV
+tapkey w0
+tapkey w4
+wait 100
+wav mixpan.wav
+tap PLAY
+wait 3000
+tap PLAY
+wavstop

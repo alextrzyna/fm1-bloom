@@ -62,7 +62,7 @@ const onsets = (from) => page.evaluate((from) => {   // times the level jumps up
   return n;
 }, from);
 const shot = (name) => page.locator("#screen").screenshot({ path: `${SHOTS}/${name}.png` });
-const cell = (t, i) => px(28 + 13 * i + 5, 34 + 28 * t + 8);          // the sequencer's step i of track t
+const cell = (t, i) => px(28 + 13 * i + 5, 34 + 23 * t + 8);          // the sequencer's step i of track t
 const coloured = (c) => Math.max(...c) - Math.min(...c) > 40;
 const drawn = (c) => Math.max(...c) > 12;
 const row = async (t) => { let n = 0; for (let i = 0; i < 16; i++) n += coloured(await cell(t, i)); return n; };
@@ -175,7 +175,8 @@ for (const i of [2, 6, 10, 14]) await white(i);
 await sleep(250);
 check((await row(4)) === 4, "a black key chooses another drum: its steps are shown, the kick's set aside", (await row(4)) + " bright");
 await turn(K[2], -8); await sleep(250);
-check(!drawn(await cell(4, 8)) && drawn(await cell(4, 7)), "LENGTH 8: the kit's row is eight steps");
+{ const first = await cell(4, 2), again = await cell(4, 10);   // (one timeline: a shorter track comes round again, fainter)
+  check(coloured(first) && drawn(again) && Math.max(...again) < Math.max(...first) - 30, "LENGTH 8: the kit's eight steps come round again in the sixteen, fainter", `${first} / ${again}`); }
 await turn(K[2], 8); await sleep(200);
 await turn(K[0], -6); await turn(K[0], 6);          // TEMPO there and back
 await turn(K[1], 6); await turn(K[1], -6);          // SWING there and back
@@ -254,35 +255,35 @@ check((await row(1)) === rec, "song off, pattern A chosen by hand again");
 await press("EDIT"); await sleep(400);
 check(!(await lit(BT.SEQ)), "EDIT leaves the sequencer's view");
 // ---------------------------------------------------------------- the plate: one sound, or a strip of sand a part
-// (every part's view: five strips of 26 lines with two black lines between, each with its part's mark at the left)
+// (every part's view: six strips of 21 lines with two black lines between, each with its track's mark at the left)
 const strips = () => page.evaluate(() => {
   const at = (x, y) => { const o = (y * 240 + x) * 4; return Math.max(img.data[o], img.data[o + 1], img.data[o + 2]); };
   let gaps = 0, tags = 0, lanes = 0;
-  for (let l = 0; l < 5; l++) {
+  for (let l = 0; l < 6; l++) {
     let g = 0, t = 0, n = 0;
-    for (let x = 0; x < 240; x++) g = Math.max(g, at(x, 32 + 28 * l + 26), at(x, 32 + 28 * l + 27));
-    for (let y = 1; y < 11; y++) for (let x = 2; x < 10; x++) t = Math.max(t, at(x, 32 + 28 * l + y));
-    for (let y = 0; y < 26; y++) for (let x = 12; x < 240; x++) n += at(x, 32 + 28 * l + y) > 60;
+    for (let x = 0; x < 240; x++) g = Math.max(g, at(x, 32 + 23 * l + 21), at(x, 32 + 23 * l + 22));
+    for (let y = 1; y < 11; y++) for (let x = 2; x < 10; x++) t = Math.max(t, at(x, 32 + 23 * l + y));
+    for (let y = 0; y < 21; y++) for (let x = 12; x < 240; x++) n += at(x, 32 + 23 * l + y) > 60;
     gaps += g < 8; tags += t > 60; lanes += n > 40;
   }
   return { gaps, tags, lanes };
 });
 await quiet(); await sleep(4500);
 let st = await strips();
-check(st.gaps < 5, "stopped and quiet: the one sound's plate", JSON.stringify(st));
+check(st.gaps < 6, "stopped and quiet: the one sound's plate", JSON.stringify(st));
 await press("HOME"); await sleep(500);
 st = await strips();
-check((await saidText()).includes("VIEW ALL PARTS") && st.gaps === 5 && st.tags === 5, "HOME: a strip of sand for every part", JSON.stringify(st));
+check((await saidText()).includes("VIEW ALL PARTS") && st.gaps === 6 && st.tags === 6, "HOME: a strip of sand for every part", JSON.stringify(st));
 await press("PLAY"); await sleep(2500);
 st = await strips();
 check(st.lanes >= 2, "playing: the strips of the parts that sound light up", JSON.stringify(st));
 await shot("08c-all-parts");
 await press("HOME"); await sleep(500);
 st = await strips();
-check((await saidText()).includes("VIEW ONE SOUND") && st.gaps < 5, "HOME again: the one sound, though the sequencer plays", JSON.stringify(st));
+check((await saidText()).includes("VIEW ONE SOUND") && st.gaps < 6, "HOME again: the one sound, though the sequencer plays", JSON.stringify(st));
 await press("HOME"); await sleep(500);
 st = await strips();
-check((await saidText()).includes("VIEW AUTO") && st.gaps === 5 && st.tags === 5, "HOME again: as it suits, and with the sequencer playing that is every part", JSON.stringify(st));
+check((await saidText()).includes("VIEW AUTO") && st.gaps === 6 && st.tags === 6, "HOME again: as it suits, and with the sequencer playing that is every part", JSON.stringify(st));
 await press("PLAY"); await sleep(300);
 await turn(ALGO, 0);
 await sleep(1500);                                  // (the store on its way to the page)

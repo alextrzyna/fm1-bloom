@@ -1,0 +1,88 @@
+# projects saved by 0.4.1 (five tracks, four patterns; tests/saved-by-0.4.1.flash.gz, made by that release in this
+# simulator) open as they were, with an empty tape track and two more empty patterns
+flash_load build/host/migrate/saved-by-0.4.1.flash
+reboot
+wait 2800
+expect project 1
+expect tempo 110
+expect bars 3
+expect songmode 1
+tap SEQ
+expect track 1
+expect steps 2
+turn ALGO 1
+wait 80
+expect steps 2
+turn ALGO 3
+wait 80
+expect track 5
+expect steps 2
+expect length 12
+turn ALGO 1
+wait 80
+expect track 6
+expect steps 0
+expect length 16
+turn ALGO -1
+turn SELECT 1
+wait 100
+expect pattern 2
+expect steps 1
+turn SELECT 4
+wait 100
+expect pattern 6
+expect steps 0
+expect length 16
+turn SELECT -5
+wait 100
+expect pattern 1
+expect unsaved 0
+# project 2's too
+press HOME
+tapkey w1
+release HOME
+wait 200
+expect project 2
+turn ALGO -6
+turn ALGO 4
+wait 80
+expect steps 1
+press HOME
+tapkey w0
+release HOME
+wait 200
+expect project 1
+# a step on the tape track and one in pattern F, saved the new way: there after a power cycle, beside the old
+turn ALGO 6
+wait 80
+expect track 6
+tapkey w5
+expect steps 1
+turn SELECT 5
+wait 100
+expect pattern 6
+tapkey w9
+expect steps 1
+wait 9000
+expect unsaved 0
+reboot
+wait 2800
+expect project 1
+expect tempo 110
+expect bars 3
+tap SEQ
+expect steps 2
+turn ALGO 5
+wait 80
+expect track 6
+expect steps 1
+turn SELECT 5
+wait 100
+expect pattern 6
+expect steps 1
+turn SELECT -5
+turn ALGO -1
+wait 100
+expect track 5
+expect steps 2
+expect length 12

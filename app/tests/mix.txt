@@ -1,0 +1,71 @@
+# the sequencer's mix page: ENV turns the four knobs into the track's pan, width, space and echo
+master 4096
+wait 2800
+tap SEQ
+wait 100
+expect view 1
+turn ALGO 1
+wait 60
+expect track 2
+tap ENV
+wait 100
+expect view 1
+expect mix1 64
+expect mix3 255
+turn K1 -20
+turn K2 10
+turn K3 5
+turn K4 3
+wait 100
+expect mix1 24
+expect mix2 20
+expect mix3 8
+expect mix4 4
+expect tempo 120
+shot mix.png
+# back below nothing: as the sound asks
+turn K4 -9
+wait 60
+expect mix4 255
+turn K4 3
+wait 60
+expect mix4 4
+# track 1 is the panel's part: no mix of its own
+turn ALGO -1
+wait 60
+turn K1 10
+wait 60
+expect mix1 64
+# the kit: pan and space only
+turn ALGO 4
+wait 60
+expect track 5
+turn K2 10
+turn K4 10
+turn K1 5
+wait 60
+expect mix2 0
+expect mix4 255
+expect mix1 74
+# ENV again: the knobs are the tempo's again
+tap ENV
+wait 100
+turn K1 5
+wait 60
+expect tempo 125
+# it is saved with the project, and comes back
+wait 9000
+expect unsaved 0
+reboot
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 1
+wait 60
+expect mix1 24
+expect mix2 20
+expect mix3 8
+expect mix4 4
+turn ALGO 3
+wait 60
+expect mix1 74

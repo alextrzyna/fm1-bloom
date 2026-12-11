@@ -13,11 +13,14 @@ a single pass, with no overdubs. Or [watch it on YouTube](https://www.youtube.co
 [A second track](img/bloom-demo-2.mp3) shows what version 0.2 added: pitch bend on the lead, the FM-1's own
 arpeggiator, a driven bass, a pad that pumps under the kick, and the sustain pedal.
 
-[A newer video](https://youtube.com/shorts/9cYPNDdh0mE) shows what version 0.4 added: when more than one part plays, the screen
-becomes five strips of sand, one for each of the four sounds and the kit, each moved by how loud its part is.
+[The sequencer video](https://youtube.com/shorts/ptgQUpz_t0c) shows what version 0.5 added, and the sequencer start to finish: a pattern made by
+hand, then the demo song that comes with BLOOM (hold HOME, tap the fifth white key, press PLAY).
 
-Version 0.3 added a sequencer: five tracks of steps (four sounds and the kit), tapped on the white keys or recorded
-as you play, four patterns chained into a song, and four projects that save themselves. PLAY, REC and SEQ do what
+[Another video](https://youtube.com/shorts/9cYPNDdh0mE) shows what version 0.4 added: when more than one part plays, the screen
+becomes strips of sand, one a part, each moved by how loud its part is.
+
+The sequencer has six tracks of steps (four sounds, the kit and the tape's voices), tapped on the white keys or recorded
+as you play, six patterns chained into a song, a mix for every track, and four projects that save themselves. PLAY, REC and SEQ do what
 they do on the FM-1's other grooveboxes.
 
 This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.

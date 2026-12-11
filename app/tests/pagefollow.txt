@@ -1,0 +1,81 @@
+# the steps' view goes with the playhead through a long pattern, until OCT or a step key is touched
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn K3 48
+tapkey w0
+wait 100
+expect length 64
+expect steppage 0
+tap PLAY
+wait 2500
+expect steppage 1
+wait 2000
+expect steppage 2
+wait 2000
+expect steppage 3
+wait 2000
+expect steppage 0
+# a step touched: the page stays
+wait 500
+tapkey w3
+wait 2500
+expect steppage 0
+wait 4000
+expect steppage 0
+expect notes 2
+tap PLAY
+wait 200
+tap PLAY
+wait 2500
+expect steppage 1
+# OCT: chosen by hand, it stays
+tap OCT+
+wait 100
+expect steppage 2
+wait 4500
+expect steppage 2
+tap PLAY
+wait 300
+# one timeline: the chosen track is 16 steps, track 2 is 64; the screen goes through the 64, and track 1 comes round
+# again in it (its step under the first key stays 0, track 2's is the bar's first)
+turn K3 -48
+expect length 16
+turn ALGO 1
+turn K3 48
+tapkey w0
+turn ALGO -1
+wait 100
+tap PLAY
+wait 2700
+expect steppage 1
+expect rowstep1 0
+expect rowstep2 16
+wait 2000
+expect steppage 2
+expect rowstep2 32
+shot rows.png
+tap PLAY
+wait 300
+expect steppage 2
+# stopped on the third sixteen: a key there is track 1's own step (it has two already: the first key takes one away)
+expect notes 2
+tapkey w0
+wait 100
+expect notes 1
+tap OCT-
+tap OCT-
+wait 100
+expect steppage 0
+tapkey w0
+wait 100
+expect notes 2
+# a track of 12 steps: the second sixteen starts on its step 4
+turn K3 -4
+expect length 12
+tap OCT+
+wait 100
+expect steppage 1
+expect rowstep1 4
+shot poly.png

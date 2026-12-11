@@ -1,0 +1,43 @@
+# the song's view: the frame goes with the slot that plays, until a slot is chosen by hand
+master 4096
+wait 2800
+tap SEQ
+tapkey w0
+tap SEQ
+wait 100
+expect view 2
+tapkey w0
+turn K1 1
+tapkey w1
+turn K1 2
+tapkey w2
+turn K1 1
+turn K3 1
+tapkey w0
+wait 100
+expect slot 1
+tap PLAY
+wait 2300
+expect song 2
+expect slot 2
+shot follow.png
+wait 2000
+expect song 3
+expect slot 3
+# chosen by hand: it stays, and the song goes on
+tapkey w0
+wait 2000
+expect song 1
+wait 2000
+expect song 2
+expect slot 1
+# stopped: back to the slot it starts from; the next play follows again
+tap PLAY
+wait 200
+expect slot 1
+tap PLAY
+wait 2300
+expect slot 2
+tap PLAY
+wait 200
+expect slot 1

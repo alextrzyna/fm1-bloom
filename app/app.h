@@ -12,13 +12,15 @@ void app_splash(void);
 #define APP_CANVAS_PX (240u * 72u)       /* the tallest band drawn is 66 lines: the rest of the default canvas is the patterns' */
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 
-/* the patches and the panel calibration; then the sequencer's four projects, each its settings and its four patterns
- * (an object: two 4 KiB sectors). Project 1's five come first, where the first sequencer build kept its one set;
- * then which project is open; then projects 2 to 4 */
-enum { OBJ_BANK, OBJ_PANEL, OBJ_PROJ1, OBJ_PROJ1_PAT, OBJ_SET = OBJ_PROJ1 + 5, OBJ_PROJ2, OBJ_NOBJ = OBJ_PROJ2 + 15 };
+/* the patches and the panel calibration; then the sequencer's four projects, each its settings and its six patterns
+ * (an object: two 4 KiB sectors). Project 1's first five come first, where the first sequencer build kept its one
+ * set; then which project is open; then projects 2 to 4's first five; then each project's patterns E and F (added
+ * after 0.4.1, whose projects are read as they are: app.c sq_read) */
+enum { OBJ_BANK, OBJ_PANEL, OBJ_PROJ1, OBJ_PROJ1_PAT, OBJ_SET = OBJ_PROJ1 + 5, OBJ_PROJ2, OBJ_EXT = OBJ_PROJ2 + 15, OBJ_NOBJ = OBJ_EXT + 8 };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDA000u, 0xD8000u, 0xD6000u, 0xD4000u, 0xD2000u, 0xD0000u, \
                        0xCE000u, 0xCC000u, 0xCA000u, 0xC8000u, 0xC6000u, 0xC4000u, 0xC2000u, 0xC0000u, 0xBE000u, 0xBC000u, \
-                       0xBA000u, 0xB8000u, 0xB6000u, 0xB4000u, 0xB2000u}
+                       0xBA000u, 0xB8000u, 0xB6000u, 0xB4000u, 0xB2000u, \
+                       0xB0000u, 0xAE000u, 0xAC000u, 0xAA000u, 0xA8000u, 0xA6000u, 0xA4000u, 0xA2000u}
 
 void app_init(void);
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12);

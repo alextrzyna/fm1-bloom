@@ -15,11 +15,11 @@ old voices, through a delay, a room and tape wow.
   number of voices sounding and the processor's load.
 
 **Every part at once.** When more than the chosen sound is playing (the sequencer runs, or notes come in on MIDI
-channels 2 to 4 or 10), the plate gives way to five strips of sand, one a part: tracks 1 to 4 and the kit, marked
+channels 2 to 4 or 10), the plate gives way to six strips of sand, one a part: tracks 1 to 4, the kit and the tape track, marked
 at the left. Each strip has its sound's colour and its last note's figure, and its sand is thrown about by how loud
 that part is now, so you can see who is playing. A few seconds after the others fall quiet, the one plate comes
 back. Tap **HOME** to choose: VIEW AUTO (as described), ALL PARTS (always the strips) or ONE SOUND (always the
-plate). The two tape decks on MIDI channels 5 and 6 have no strip.
+plate). The tape strip is the sequencer's tape track (the deck MIDI channel 5 plays); the deck on channel 6 has no strip.
 
 At power-on the name is written in sand and shaken into the first sound's figure. Any key or button skips it.
 
@@ -38,8 +38,8 @@ At power-on the name is written in sand and shaken into the first sound's figure
 | PLAY | Start and stop the sequencer |
 | REC | Record what you play into the sequencer. Hold it to clear a track |
 | SEQ | The sequencer's view, then the song's: [the sequencer](#the-sequencer) |
-| GLO | Held, with the first five white keys: mute tracks |
-| HOME | Tapped: the plate shows every part, one sound, or whichever suits. Held, with the first four white keys: open project 1 to 4 |
+| GLO | Held, with the first six white keys: mute tracks |
+| HOME | Tapped: the plate shows every part, one sound, or whichever suits. Held, with the first four white keys: open project 1 to 4; with the fifth: the demo song |
 | SAVE | Save all 80 sounds and the open project to the FM-1. It lights while there are unsaved changes |
 | MASTER | Volume |
 | Keys | Notes, from F. How hard you touch is the velocity. Lean on a held key to bow (GONG and BOWL) |
@@ -145,24 +145,30 @@ The words are in [SOURCES.md](../samples/SOURCES.md), with how to put in your ow
 
 ## The sequencer
 
-![The sequencer's view: five rows of sixteen steps, the chosen track's sound at the top, tempo, swing, length and level at the bottom](img/screen-seq.png "The sequencer")
+![The sequencer's view: six rows of sixteen steps, the chosen track's sound at the top, tempo, swing, length and level at the bottom](img/screen-seq.png "The sequencer")
 
-BLOOM plays itself: five tracks of steps, looping. Tracks 1 to 4 are four sounds; track 5 is the kit. A pattern is up
-to 64 sixteenth notes a track, each track with its own length, and there are four patterns, A to D.
+BLOOM plays itself: six tracks of steps, looping. Tracks 1 to 4 are four sounds, track 5 is the kit and track 6 is
+the tape: its voices, a slice of the reel a note. A pattern is up to 64 sixteenth notes a track, each track with its
+own length, and there are six patterns, A to F.
+
+**The demo.** Hold **HOME** and tap the fifth white key, then press PLAY: a whole song, made with nothing but what
+this chapter describes. Look through its patterns and its song, change anything; none of it is kept, and it is as
+it was the next time you open it. HOME and one of the first four keys takes you back to your own projects.
 
 **SEQ** opens the sequencer's view, SEQ again shows [the song](#the-sequencer), and EDIT goes back to the sound.
 **PLAY** starts and stops from any view.
 
 | In the sequencer's view | What it does |
 |---|---|
-| ALGO | Choose the track: 1 to 4, or the kit. The keys, PRESET and the sound's pages follow the track |
-| PRESET | The track's sound |
+| ALGO | Choose the track: 1 to 4, the kit, or the tape. The keys, PRESET and the sound's pages follow the track |
+| PRESET | The track's sound. On the tape track: one of the TAPE sounds, each a reel of voices |
 | White keys | The sixteen steps on the screen. Tap one to put a note there; tap it again to take it away |
 | Black keys | On the kit: choose which drum the steps are for (kick, snare, hat, open hat, clap, rim, shaker, three toms, crash) |
-| OCT− / OCT+ | The steps shown: 1 to 16, 17 to 32 and so on |
+| OCT− / OCT+ | The steps shown: 1 to 16, 17 to 32 and so on. The screen is one timeline for all six tracks, as long as the pattern's longest track. A shorter track goes round again inside it, drawn fainter where it repeats, and a key on a repeat is that track's own step. While it plays the screen follows the playhead; press OCT or touch a step and it stays on the sixteen you chose, until you stop |
 | Hold a step, turn a knob | That step's NOTE, VELOCITY, LENGTH (in steps, to a quarter) and CHANCE (how often it plays) |
 | Knobs 1 to 4 | With no step held: TEMPO, SWING, the track's LENGTH in steps, the track's LEVEL |
-| SELECT | The pattern, A to D. While it plays, the new one starts on the bar. Hold GLO as you turn and the pattern you are on is copied to the one you go to |
+| ENV | The knobs become the track's mix: PAN, WIDTH (its notes set apart left and right by pitch), SPACE (how much of it goes to the room) and ECHO (how much goes to the delay). SPACE and ECHO turned below 0 read SOUND: as the track's sound has them. ENV again: the tempo's knobs. Track 1 has no mix of its own (its sound's effects are the instrument's); the kit has PAN and SPACE, the tape PAN, SPACE and ECHO |
+| SELECT | The pattern, A to F. While it plays, the new one starts on the bar. Hold GLO as you turn and the pattern you are on is copied to the one you go to |
 
 A tapped step gets the notes you last played on that track, up to four of them: play a chord, open the sequencer,
 and each tap puts that chord on a step. On the kit, a step can hold four drums.
@@ -172,21 +178,27 @@ nearest step, with its velocity and how long you held it, and stays as the patte
 to it. If the sequencer is stopped, your first note starts it and becomes step 1. PLAY, or REC again, ends the
 recording. The arpeggiator's notes are recorded too. Hold REC for a second to clear the chosen track.
 
-**Mutes.** Hold **GLO** and tap one of the first five white keys to mute or unmute tracks 1 to 4 and the kit.
+**Mutes.** Hold **GLO** and tap one of the first six white keys to mute or unmute tracks 1 to 4, the kit and the tape.
+
+**The tape track.** A step's note chooses the slice: the first white key's F is the reel's first slice, and each
+key after it the next. With a TAPE sound that plays on (VOICES does), a long step runs through the following slices, so one step can say a
+whole sentence.
+The track's LEVEL and mix are the deck's. Notes on MIDI channel 5 play the same deck.
 
 **The lights.** PLAY blinks with the beat, and is red while recording. In the sequencer's view the white keys show
 the track's steps, and a bright one moves along them as it plays.
 
 **The song.** Press **SEQ** again in the sequencer's view for the song: sixteen slots, played in order. The white
-keys (or SELECT) choose a slot. Knob 1 gives it a PATTERN (A to D, or none), knob 2 its REPEATS (1 to 16), knob 3
+keys (or SELECT) choose a slot. Knob 1 gives it a PATTERN (A to F, or none), knob 2 its REPEATS (1 to 16), knob 3
 turns the SONG on: ROUND plays the slots over and over, ONCE stops after the last, OFF loops one pattern as before.
 Knob 4 is the tempo. With the song on, PLAY starts at the chosen slot, and each pattern goes round as many times as
 its slot says before the next begins; empty slots are skipped. A time round is the pattern's longest track, in whole
 bars, so sixteen slots of four-bar patterns repeated sixteen times is over a thousand bars. The bottom line shows
-the song's length in bars. SEQ once more goes back to the steps, which follow the song as it plays, and you can
+the song's length in bars. While the song plays, the white frame goes with the slot that is playing; choose a slot
+yourself and it stays there until you stop. SEQ once more goes back to the steps, which follow the song as it plays, and you can
 record and edit while it runs. Each project has its own song.
 
-**Projects.** There are four. A project is its four patterns, its song, each track's sound, length and level, the tempo and
+**Projects.** There are four. A project is its six patterns, its song, each track's sound, length, level and mix, the tempo and
 the swing. Hold **HOME** and tap one of the first four white keys to open project 1 to 4; the top of the screen
 shows which, before the pattern's letter (2A is project 2, pattern A). The sequencer must be stopped. BLOOM starts
 on the project that was open.

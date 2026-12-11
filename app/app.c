@@ -21,7 +21,7 @@ static float pool[RES_TOTAL] PLAT_POOL, room[FX_ROOM] PLAT_POOL, cho[FX_CHO] PLA
 static int16_t echo[FX_ECHO] PLAT_POOL;
 
 /* ------------------------------------------------------- main loop -> audio --- */
-enum { AEV_ON, AEV_OFF, AEV_PATCH, AEV_BYTE, AEV_ALLOFF, AEV_PRESS, AEV_FREEZE, AEV_PLAY, AEV_LEVEL };
+enum { AEV_ON, AEV_OFF, AEV_PATCH, AEV_BYTE, AEV_ALLOFF, AEV_PRESS, AEV_FREEZE, AEV_PLAY, AEV_LEVEL, AEV_MIX };
 typedef struct {
     uint8_t type, a;
     uint16_t b;
@@ -43,8 +43,24 @@ static void ev_push(uint32_t type, uint32_t a, uint32_t b)
 
 static volatile uint8_t midi_pc, stats_req, vis_note = 62;   /* vis_note: the last note played, for the plate */
 static volatile uint32_t voices_now;
-static volatile uint8_t vis_pnote[RES_PARTS] = {62, 50, 57, 69, 60};   /* each part's last note: its strip of sand's figure */
+static volatile uint8_t vis_pnote[RES_PARTS + 1u] = {62, 50, 57, 69, 60, 53};   /* each track's last note: its strip of sand's figure */
 static volatile uint8_t frozen;
+
+static void deck_from(uint32_t deck, const uint8_t *p, uint32_t vol)   /* a TAPE patch's values to a deck (vol: 100 as the patch has it) */
+{
+    tape_set(deck, TP_REEL, p[R_DECAY] % tape_reels());
+    tape_set(deck, TP_TONE, (uint32_t)p[R_BRIGHT] * 127u / 99u);
+    tape_set(deck, TP_SPEED, (uint32_t)(64 + ((int32_t)p[R_HARD] - 50) / 2));
+    tape_set(deck, TP_REVERSE, p[R_A] >= 50u ? 127u : 0u);
+    tape_set(deck, TP_ONESHOT, p[R_B] >= 50u ? 127u : 0u);
+    tape_set(deck, TP_LEVEL, (40u + p[R_LEVEL]) * vol / 100u);
+    tape_set(deck, TP_ROOM, (uint32_t)p[R_SPACE] * 127u / 99u);
+    tape_set(deck, TP_ECHO, (uint32_t)p[R_ECHO] * 127u / 99u);
+}
+
+static void mix_apply(uint32_t t);
+static void demo_fx(void);
+static volatile uint8_t demo_fx_once;       /* the demo was opened: track 1's effects are the demo's own, until its sound changes */
 
 static fx_set_t fxs;                         /* the effects as they stand: the patch's, then MIDI's (CC 20..26) */
 static void fx_from(const uint8_t *p)        /* the patch's effects, to the effects */
@@ -60,16 +76,8 @@ static void fx_from(const uint8_t *p)        /* the patch's effects, to the effe
     fxs = s;
     fx_set(&s);
     fx_tape(p[R_MODEL] == RES_TAPE ? p[R_C] : 0u);
-    if (p[R_MODEL] == RES_TAPE) {                         /* a TAPE patch: the panel's deck */
-        tape_set(2u, TP_REEL, p[R_DECAY] % tape_reels());
-        tape_set(2u, TP_TONE, (uint32_t)p[R_BRIGHT] * 127u / 99u);
-        tape_set(2u, TP_SPEED, (uint32_t)(64 + ((int32_t)p[R_HARD] - 50) / 2));
-        tape_set(2u, TP_REVERSE, p[R_A] >= 50u ? 127u : 0u);
-        tape_set(2u, TP_ONESHOT, p[R_B] >= 50u ? 127u : 0u);
-        tape_set(2u, TP_LEVEL, 40u + p[R_LEVEL]);
-        tape_set(2u, TP_ROOM, (uint32_t)p[R_SPACE] * 127u / 99u);
-        tape_set(2u, TP_ECHO, (uint32_t)p[R_ECHO] * 127u / 99u);
-    }
+    if (p[R_MODEL] == RES_TAPE)                           /* a TAPE patch: the panel's deck */
+        deck_from(2u, p, 100u);
 }
 
 static uint8_t panel_tape;                   /* the panel's patch is a TAPE (the audio side's copy) */
@@ -109,11 +117,17 @@ static float arp_t, arp_gate;
  * each track its own length; a step holds up to four notes, a length and a chance. Four patterns; the next one starts
  * on the bar. Steps are played, and what is played is written, on the audio side: a step starts inside the block, at
  * its own sample (app_render cuts the block there). The main loop edits steps a byte at a time. */
-#define SQ_TRACKS 5u
+#define SQ_TRACKS 6u
 #define SQ_STEPS 64u
-#define SQ_PATS 4u
+#define SQ_PATS 6u
 #define SQ_NOTES 4u
 #define SQ_KIT RES_KITPART
+/* a track's place in the mix, 0..127 each: left to right (64 the middle), its notes set apart by pitch, how much of
+ * it goes to the room and to the delay (MX_SOUND: as its sound asks). Track 1 is the panel's part: its sound's own
+ * effects are its mix. The kit has no width and no echo, the tape no width. */
+enum { MX_PAN, MX_WIDTH, MX_SPACE, MX_ECHO, MX_N };
+#define MX_SOUND 255u
+#define SQ_TAPE 5u                  /* the sixth track: the tape's deck 0 (MIDI channel 5's), a slice a note, its reel a TAPE patch's */
 /* the song: up to 16 slots played in order, each a pattern and how many times it goes round (a byte: 0 empty, else
  * the pattern + 1 and, from bit 3, the repeats - 1). A time round is the pattern's longest track, in whole bars. */
 #define SQ_SONG 16u
@@ -130,6 +144,7 @@ static uint8_t on_part[128] PLAT_POOL;                   /* the part a sounding 
 static struct {                                          /* what is saved beside the patterns */
     uint8_t ver, bpm, swing, patch[SQ_TRACKS], level[SQ_TRACKS], len[SQ_PATS][SQ_TRACKS];
     uint8_t song[SQ_SONG], song_mode;                    /* the song (below): added after the first build's 33 bytes */
+    uint8_t mix[MX_N][SQ_TRACKS];                        /* each track's place in the mix (MX_*) */
 } sq;
 static volatile uint8_t sq_on, sq_rec, sq_trk, sq_patn, sq_next, sq_mute, sq_touch, sq_pdirty, sq_ext;
 static volatile uint32_t sq_tick;                        /* steps started since PLAY */
@@ -152,8 +167,10 @@ static struct {
 
 static void part_on(uint32_t t, uint32_t note, uint32_t vel)
 {
-    vis_pnote[t % RES_PARTS] = (uint8_t)note;
-    if (t == 0u) {
+    vis_pnote[t % SQ_TRACKS] = (uint8_t)note;
+    if (t == SQ_TAPE)                                    /* (deck 0's first slice is note 36: the panel's first key, 53, plays it) */
+        tape_note_on(0u, note >= 17u ? note - 17u : 0u, vel);
+    else if (t == 0u) {
         if (panel_tape)                                  /* the keys from F: the reel's slices (the octave: the next sixteen) */
             tape_note_on(2u, note, vel);
         else
@@ -164,7 +181,9 @@ static void part_on(uint32_t t, uint32_t note, uint32_t vel)
 
 static void part_off(uint32_t t, uint32_t note)
 {
-    if (t == 0u) {
+    if (t == SQ_TAPE)
+        tape_note_off(0u, note >= 17u ? note - 17u : 0u);
+    else if (t == 0u) {
         tape_note_off(2u, note);
         res_note_off(note);
     } else
@@ -199,7 +218,7 @@ static void sq_song_go(uint32_t slot, uint32_t T)        /* the song's slot begi
     sq_song_at = (uint8_t)slot;
     sq_patn = sq_next = (uint8_t)(((sq.song[slot] & 7u) - 1u) % SQ_PATS);
     sq_base = T;
-    sq_touch = 0x1Fu;
+    sq_touch = 0x3Fu;
 }
 
 static float sq_step_len(void) { return 44117.6f * 15.0f / (float)(arp_bpm < 40u ? 40u : arp_bpm); }
@@ -277,7 +296,7 @@ static void sq_fire(void)                                /* the next step of eve
         sq_song_go((uint32_t)at, T);
     } else if (((T - sq_base) & 15u) == 0u && sq_next != sq_patn) {   /* the pattern asked for: on the bar */
         sq_patn = sq_next;
-        sq_touch = 0x1Fu;
+        sq_touch = 0x3Fu;
     }
     p = sq_patn;
     for (t = 0; t < SQ_TRACKS; t++) {
@@ -656,6 +675,28 @@ static float outl[APP_BLOCK], outr[APP_BLOCK];
 static uint32_t job_n;
 static uint8_t two_cores;
 
+static void mix_apply(uint32_t t)            /* track t's place in the mix, to its part (the tape's: its deck, whole) */
+{
+    const uint32_t pan = sq.mix[MX_PAN][t % SQ_TRACKS], sp = sq.mix[MX_SPACE][t % SQ_TRACKS], ec = sq.mix[MX_ECHO][t % SQ_TRACKS];
+    if (t == SQ_TAPE) {
+        deck_from(0u, bank[sq.patch[SQ_TAPE] % NPATCH], sq.level[SQ_TAPE]);
+        tape_set(0u, TP_PAN, pan);
+        if (sp != MX_SOUND)
+            tape_set(0u, TP_ROOM, sp);
+        if (ec != MX_SOUND)
+            tape_set(0u, TP_ECHO, ec);
+        return;
+    }
+    if (t == 0u || t > SQ_KIT)
+        return;
+    res_part_pan(t, pan);
+    res_part_send(t, sp == MX_SOUND ? -1 : (int)sp);
+    if (t < SQ_KIT) {
+        res_part_spread(t, sq.mix[MX_WIDTH][t]);
+        res_part_echo(t, ec == MX_SOUND ? (uint32_t)bank[sq.patch[t] % NPATCH][R_ECHO] * 127u / 99u : ec);
+    }
+}
+
 static void half_job(uint32_t arg)           /* the odd voices: on the second core when it runs */
 {
     (void)arg;
@@ -672,16 +713,24 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             key_on(e.a, e.b);
         else if (e.type == AEV_OFF)
             key_off(e.a);
+        else if ((e.type == AEV_PATCH || e.type == AEV_BYTE || e.type == AEV_LEVEL) && (e.type == AEV_BYTE ? e.b >> 8 : e.b) == SQ_TAPE)
+            mix_apply(SQ_TAPE);                          /* the tape track's: its deck as its patch, level and mix are now */
+        else if (e.type == AEV_MIX)
+            mix_apply(e.b);
         else if (e.type == AEV_PATCH && e.b && e.b < SQ_KIT) {   /* a track's sound: its part's patch, and its way into the delay */
             res_part_patch(e.b, bank[e.a % NPATCH]);
-            res_part_echo(e.b, (uint32_t)bank[e.a % NPATCH][R_ECHO] * 127u / 99u);
+            mix_apply(e.b);
         } else if (e.type == AEV_PATCH) {
             res_patch(bank[e.a % NPATCH]);
             fx_from(bank[e.a % NPATCH]);
+            if (demo_fx_once) {
+                demo_fx_once = 0;
+                demo_fx();
+            }
             panel_tape = bank[e.a % NPATCH][R_MODEL] == RES_TAPE;
         } else if (e.type == AEV_BYTE && (e.b >> 8) && (e.b >> 8) < SQ_KIT) {
             res_part_patch(e.b >> 8, bank[sq.patch[e.b >> 8] % NPATCH]);
-            res_part_echo(e.b >> 8, (uint32_t)bank[sq.patch[e.b >> 8] % NPATCH][R_ECHO] * 127u / 99u);
+            mix_apply(e.b >> 8);
         } else if (e.type == AEV_BYTE) {
             res_patch_byte(e.b & 255u, e.a);
             fx_from(bank[sq.patch[0] % NPATCH]);
@@ -772,38 +821,82 @@ static void factory_bank(void)
 }
 
 #define SQ_PROJECTS 4u
+#define SQ_DEMO SQ_PROJECTS            /* a fifth, in the firmware itself: opened like the others, never saved */
+#include "demo.inc"
 static uint8_t sq_proj, sq_sdirty;           /* the project open; its settings changed since they were saved */
-static uint32_t proj_obj(uint32_t p, uint32_t j)   /* project p's object j: 0 its settings, 1..4 its patterns */
+static uint32_t proj_obj(uint32_t p, uint32_t j)   /* project p's object j: 0 its settings, 1..6 its patterns */
 {
+    if (j > 4u)                              /* (patterns E and F: where 0.4.1 kept nothing) */
+        return (uint32_t)OBJ_EXT + p * 2u + (j - 5u);
     return (p == 0u ? (uint32_t)OBJ_PROJ1 : (uint32_t)OBJ_PROJ2 + (p - 1u) * 5u) + j;
+}
+
+static uint32_t first_tape(void)             /* the first TAPE patch in the bank (0: there is none) */
+{
+    uint32_t n;
+    for (n = 0; n < NPATCH; n++)
+        if (bank[n][R_MODEL] == RES_TAPE)
+            return n;
+    return 0u;
 }
 
 static void sq_read(uint32_t p)              /* project p from the flash: its patterns and settings, or empty ones */
 {
-    static const uint8_t PATCH0[SQ_TRACKS] = {0, 48, 62, 26, 0};   /* (2: SUB BASS, 3: WARM KEYS, 4: KALIMBA) */
+    static const uint8_t PATCH0[SQ_TRACKS] = {0, 48, 62, 26, 0, 0};   /* (2: SUB BASS, 3: WARM KEYS, 4: KALIMBA; the tape: the first TAPE) */
+    /* what 0.3 to 0.4.1 saved (version 1): five tracks, four patterns; the first sequencer build's had no song (33 bytes) */
+    struct { uint8_t ver, bpm, swing, patch[5], level[5], len[4][5], song[SQ_SONG], song_mode; } old;
+    const uint32_t OLD_PAT = 5u * SQ_STEPS * sizeof(sq_step_t);
     uint32_t i, t;
     uint8_t *raw = (uint8_t *)sq_pat;
-    for (i = 0; i < SQ_PATS; i++)
-        if (plat_store_load(proj_obj(p, 1u + i), &sq_pat[i], sizeof sq_pat[i]) != (int)sizeof sq_pat[i])
-            for (t = 0; t < sizeof sq_pat[i]; t++)
-                raw[i * sizeof sq_pat[i] + t] = 0;
-    t = (uint32_t)plat_store_load(proj_obj(p, 0u), &sq, sizeof sq);
-    if (t == 33u)                            /* the first build's settings: no song yet */
-        for (i = 0; i <= SQ_SONG; i++)
-            sq.song[i] = 0;                  /* (song_mode is the byte after the slots) */
-    if ((t != sizeof sq && t != 33u) || sq.ver != 1u) {
-        for (i = 0; i <= SQ_SONG; i++)
-            sq.song[i] = 0;
-        sq.ver = 1;
-        sq.bpm = 120;
-        sq.swing = 50;
-        for (t = 0; t < SQ_TRACKS; t++) {
-            sq.patch[t] = PATCH0[t];
-            sq.level[t] = 100;
-            for (i = 0; i < SQ_PATS; i++)
-                sq.len[i][t] = 16;
-        }
+    if (p == SQ_DEMO) {                      /* the demo: as the firmware has it */
+        _Static_assert(sizeof DEMO_PAT == sizeof sq_pat && sizeof DEMO_SET == sizeof sq, "demo.inc");
+        for (t = 0; t < sizeof sq_pat; t++)
+            raw[t] = ((const uint8_t *)DEMO_PAT)[t];
+        for (t = 0; t < sizeof sq; t++)
+            ((uint8_t *)&sq)[t] = DEMO_SET[t];
+        sq_proj = (uint8_t)p;
+        sq_pdirty = sq_sdirty = 0;
+        return;
     }
+    for (i = 0; i < SQ_PATS; i++) {          /* a pattern as saved; one of five tracks: its tape track empty; else empty */
+        const uint32_t got = (uint32_t)plat_store_load(proj_obj(p, 1u + i), &sq_pat[i], sizeof sq_pat[i]);
+        for (t = got == sizeof sq_pat[i] ? got : got == OLD_PAT ? OLD_PAT : 0u; t < sizeof sq_pat[i]; t++)
+            raw[i * sizeof sq_pat[i] + t] = 0;
+    }
+    for (i = 0; i <= SQ_SONG; i++)
+        sq.song[i] = 0;                      /* (song_mode is the byte after the slots) */
+    sq.bpm = 120;
+    sq.swing = 50;
+    for (t = 0; t < SQ_TRACKS; t++) {
+        sq.patch[t] = t == SQ_TAPE ? (uint8_t)first_tape() : PATCH0[t];
+        sq.level[t] = 100;
+        sq.mix[MX_PAN][t] = 64;
+        sq.mix[MX_WIDTH][t] = 0;
+        sq.mix[MX_SPACE][t] = sq.mix[MX_ECHO][t] = MX_SOUND;
+        for (i = 0; i < SQ_PATS; i++)
+            sq.len[i][t] = 16;
+    }
+    t = (uint32_t)plat_store_load(proj_obj(p, 0u), &old, sizeof old);
+    if ((t == sizeof old || t == 33u) && old.ver == 1u) {   /* the older settings, taken across */
+        sq.bpm = old.bpm;
+        sq.swing = old.swing;
+        uint32_t k;
+        for (i = 0; i < 5u; i++) {
+            sq.patch[i] = old.patch[i];
+            sq.level[i] = old.level[i];
+            for (k = 0; k < 4u; k++)
+                sq.len[k][i] = old.len[k][i];
+        }
+        if (t == sizeof old)
+            for (i = 0; i <= SQ_SONG; i++)
+                sq.song[i] = (&old.song[0])[i];
+    } else {
+        static uint8_t now[sizeof sq];       /* (not into sq itself: a save of another kind must not half overwrite it) */
+        if (plat_store_load(proj_obj(p, 0u), now, sizeof now) == (int)sizeof now && now[0] == 2u)
+            for (i = 0; i < sizeof now; i++)
+                ((uint8_t *)&sq)[i] = now[i];
+    }
+    sq.ver = 2;
     for (t = 0; t < SQ_TRACKS; t++)
         sq.patch[t] = (uint8_t)(sq.patch[t] % NPATCH);
     sq_proj = (uint8_t)p;
@@ -813,6 +906,10 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
 static int sq_write(void)                    /* the open project to the flash: what has changed (0: done) */
 {
     uint32_t i, bad = 0;
+    if (sq_proj == SQ_DEMO) {                /* (the demo is not kept: what was changed in it goes when it is left) */
+        sq_pdirty = sq_sdirty = 0;
+        return 0;
+    }
     sq.bpm = arp_bpm;
     bad |= plat_store_save(proj_obj(sq_proj, 0u), &sq, sizeof sq) != 0;
     for (i = 0; i < SQ_PATS; i++)
@@ -857,11 +954,13 @@ void app_init(void)
     panel_tape = bank[cur][R_MODEL] == RES_TAPE;
     for (n = 1; n < SQ_KIT; n++) {
         res_part_patch(n, bank[sq.patch[n]]);
-        res_part_echo(n, (uint32_t)bank[sq.patch[n]][R_ECHO] * 127u / 99u);
+        mix_apply(n);
     }
-    for (n = 0; n < SQ_TRACKS; n++)
+    for (n = 0; n < SQ_TAPE; n++)
         if (sq.level[n] != 100u)
             res_part_volume(n, sq.level[n]);
+    mix_apply(SQ_KIT);
+    mix_apply(SQ_TAPE);
     two_cores = plat_cpu2_set(1) == 0;
 }
 
@@ -873,6 +972,11 @@ static struct {
     uint8_t press[NKEYS];
     uint8_t knote[NKEYS];                  /* the note a held key sounds (255: none: it is a step, or a mute) */
     uint8_t redraw;
+    uint8_t sheld;                           /* the song's slot was chosen by hand as it played: the frame stays there */
+    uint8_t off[SQ_TRACKS], follow, gcol;    /* the steps' view's timeline: rows_place() */
+    uint8_t pgheld;                          /* the steps shown were chosen, or a step touched, as it played: they stay */
+    uint8_t was_seq;                         /* the sequencer's view was the last drawn */
+    uint8_t mixpg;                           /* the sequencer's knobs are the track's mix (ENV) */
     uint8_t view, all, home_used, lane_at;   /* the plate: VIEW_*; all parts shown now; (HOME was a project's); the strip to draw */
     uint32_t multi_t, lane_t;                /* when a part other than the chosen one last sounded; the strips' last round */
     uint8_t seqv, song, scur, song_seen, on_seen, pg, lane, rows;   /* (song: the sequencer's second view, its slots) */
@@ -969,11 +1073,23 @@ static void sq_changed(void)                 /* a setting of the project's chang
     ui.auto_t = plat_ms();
 }
 
+static void demo_fx(void)                    /* (the bank is not touched: the sound keeps its own for every other project) */
+{
+    fxs.chorus = DEMO_FX[0];
+    fxs.echo = DEMO_FX[1];
+    fxs.time = DEMO_FX[2];
+    fxs.fract = DEMO_FX[3];
+    fxs.regen = DEMO_FX[4];
+    fxs.space = DEMO_FX[5];
+    fxs.size = DEMO_FX[6];
+    fx_set(&fxs);
+}
+
 static void project_open(uint32_t p)         /* another of the four projects: this one saved first, if it changed */
 {
     uint32_t t;
     uint8_t set[2] = {1, (uint8_t)p};
-    char n[2] = {(char)('1' + p), 0};
+    const char *n = p == SQ_DEMO ? "DEMO" : (const char *[]){"1", "2", "3", "4"}[p % SQ_PROJECTS];
     if (sq_on) {                             /* (the flash is not written or read through while it plays) */
         app_say("STOP", "TO CHANGE");
         return;
@@ -983,17 +1099,21 @@ static void project_open(uint32_t p)         /* another of the four projects: th
         return;
     }
     sq_read(p);
-    plat_store_save(OBJ_SET, set, sizeof set);
+    if (p != SQ_DEMO)                        /* (it starts on the project of its own that was open) */
+        plat_store_save(OBJ_SET, set, sizeof set);
     arp_bpm = (uint8_t)clamp(sq.bpm, 40, 240);
     sq_patn = sq_next = sq_mute = 0;
     ui.scur = sq_song_cur = 0;
     cur = sq.patch[TRK == SQ_KIT ? 0u : TRK];
-    for (t = 0; t < SQ_KIT; t++)             /* its sounds and levels, to the parts */
+    demo_fx_once = p == SQ_DEMO;
+    for (t = 0; t < SQ_KIT; t++)             /* its sounds and levels, to the parts and the tape's deck */
         ev_push(AEV_PATCH, sq.patch[t], t);
+    ev_push(AEV_PATCH, sq.patch[SQ_TAPE], SQ_TAPE);
+    ev_push(AEV_MIX, 0, SQ_KIT);
     for (t = 0; t < SQ_TRACKS; t++)
         ev_push(AEV_LEVEL, sq.level[t], t);
     ui.pg = 0;
-    ui.rows = 0x1Fu;
+    ui.rows = 0x3Fu;
     ui.redraw = 1;
     app_say("PROJECT", n);
 }
@@ -1004,7 +1124,7 @@ static void note_text(uint32_t note, char *b);
 
 static void speak_screen(uint32_t flags, uint32_t quiet)   /* the whole screen (said once it has stood for quiet ms) */
 {
-    static const char *const TRACK[SQ_TRACKS] = {"TRACK 1", "TRACK 2", "TRACK 3", "TRACK 4", "KIT"};
+    static const char *const TRACK[SQ_TRACKS] = {"TRACK 1", "TRACK 2", "TRACK 3", "TRACK 4", "KIT", "TAPE"};
     const uint8_t *p = cur_patch();
     char t[200], n[12];
     uint32_t k;
@@ -1096,7 +1216,7 @@ static void select_track(uint32_t t)
     sq_trk = (uint8_t)(t % SQ_TRACKS);
     cur = sq.patch[TRK];
     ui.pg = 0;
-    ui.rows = 0x1Fu;
+    ui.rows = 0x3Fu;
     ui.redraw = 1;
     speak_screen(ANN_NOW, 300u);
 }
@@ -1116,6 +1236,79 @@ static uint32_t song_bars(void)              /* the song's length, in bars */
 }
 
 /* ---- steps, edited from the keys (the pattern that plays) ---- */
+static int mix_has(uint32_t k)               /* the chosen track has mix value k */
+{
+    return TRK != 0u && !(k == MX_WIDTH && TRK >= SQ_KIT) && !(k == MX_ECHO && TRK == SQ_KIT);
+}
+
+static void mix_text(uint32_t k, char *t)    /* it, as the screen writes it */
+{
+    const uint32_t v = sq.mix[k % MX_N][TRK];
+    t[0] = 0;
+    if (!mix_has(k))
+        text_cat(t, "-");
+    else if (k == MX_PAN && v == 64u)
+        text_cat(t, "MID");
+    else if (k == MX_PAN) {
+        t[0] = v < 64u ? 'L' : 'R';
+        int_text(v < 64u ? 64 - (int32_t)v : (int32_t)v - 64, t + 1);
+    } else if (v == MX_SOUND)
+        text_cat(t, "SOUND");
+    else
+        int_text((int32_t)v, t);
+}
+
+/* The steps' view is one timeline for every track: sixteen steps of the pattern's round (its longest track, in whole
+ * bars), and a shorter track goes round again inside it. ui.off[t] is the step of track t under the first key. */
+static uint32_t row_step(uint32_t t, uint32_t c)         /* the step of track t in column c */
+{
+    return (ui.off[t % SQ_TRACKS] + c) % sq_len(sq_patn, t);
+}
+
+static int32_t row_mark(uint32_t t)                      /* the column track t is playing (-1: not on the screen) */
+{
+    uint32_t c;
+    if (!sq_on)
+        return -1;
+    if (ui.follow)                                       /* (every track's is the same column) */
+        return (int32_t)ui.gcol;
+    for (c = 0; c < 16u; c++)
+        if (row_step(t, c) == sq_at(t))
+            return ui.pg * 16u + c < sq_round(sq_patn) ? (int32_t)c : -1;
+    return -1;
+}
+
+static void rows_place(void)                             /* ui.off, and the sixteen shown as it plays (until they are chosen) */
+{
+    const uint32_t round = sq_round(sq_patn), tick = sq_tick;
+    uint32_t t, start;
+    ui.follow = (uint8_t)(sq_on && !ui.pgheld && tick != 0u);
+    if (ui.follow) {
+        const uint32_t g = (tick - 1u - sq_base) % round;
+        ui.gcol = (uint8_t)(g % 16u);
+        start = tick - 1u - sq_base - g % 16u;
+        if (g / 16u != ui.pg) {
+            ui.pg = (uint8_t)(g / 16u);
+            ui.rows = 0x3Fu;
+            ui.redraw = 1;
+        }
+    } else {
+        if (ui.pg > (round - 1u) / 16u) {
+            ui.pg = (uint8_t)((round - 1u) / 16u);
+            ui.rows = 0x3Fu;
+            ui.redraw = 1;
+        }
+        start = ui.pg * 16u;
+    }
+    for (t = 0; t < SQ_TRACKS; t++) {
+        const uint8_t off = (uint8_t)(start % sq_len(sq_patn, t));
+        if (off != ui.off[t]) {
+            ui.off[t] = off;
+            ui.rows |= (uint8_t)(1u << t);
+        }
+    }
+}
+
 static sq_step_t *step_at(uint32_t idx) { return &sq_pat[sq_patn % SQ_PATS].st[TRK][idx % SQ_STEPS]; }
 
 static int step_has(const sq_step_t *s)      /* a note there (the kit: the chosen drum) */
@@ -1166,7 +1359,7 @@ static int step_put(sq_step_t *s)            /* the notes last played on the tra
         }
     } else
         for (k = 0; k < SQ_NOTES; k++) {
-            s->note[k] = n ? ui.mem_note[TRK][k] : 60u;
+            s->note[k] = n ? ui.mem_note[TRK][k] : TRK == SQ_TAPE ? 53u : 60u;   /* (nothing played yet: middle C, or the reel's first slice) */
             s->vel[k] = k < (n ? n : 1u) ? (n ? ui.mem_vel[TRK][k] : 100u) : 0u;
         }
     if (!s->len)
@@ -1190,9 +1383,7 @@ static void step_key_down(uint32_t k, uint32_t now)
         }
         return;
     }
-    idx = ui.pg * 16u + w;
-    if (idx >= sq_len(sq_patn, TRK))
-        return;
+    idx = row_step(TRK, w);
     s = step_at(idx);
     if (ui.st_key == 255u) {                 /* the first one down: tapped, or held for the knobs */
         ui.st_made = (uint8_t)(!step_has(s) && step_put(s));
@@ -1279,6 +1470,10 @@ static void knob_text(uint32_t k, char *t)   /* knob k's name and value, as the 
             text_cat(n, Q[s->len & 3u]);
         } else
             int_text(k == 1u ? (int32_t)s->vel[at] : 100 - (int32_t)s->miss, n);
+    } else if (ui.seqv && ui.mixpg) {
+        static const char *const NAME[4] = {"PAN ", "WIDTH ", "SPACE ", "ECHO "};
+        text_cat(t, NAME[k]);
+        mix_text(k, n);
     } else if (ui.seqv) {
         static const char *const NAME[4] = {"TEMPO ", "SWING ", "LENGTH ", "LEVEL "};
         const uint32_t v[4] = {arp_bpm, sq.swing, sq_len(sq_patn, TRK), sq.level[TRK]};
@@ -1335,25 +1530,28 @@ static void input(void)
         if ((keys & bit) && !(ui.keys & bit)) {
             uint32_t v = touch_vel(k), w = key_index(WHITE_K, 16u, k), held = 0, i;
             ui.knote[k] = 255u;
-            if (btn >> B_HOME & 1u) {        /* HOME held: the first four white keys open the projects */
+            if (btn >> B_HOME & 1u) {        /* HOME held: the first four white keys open the projects, the fifth the demo */
                 ui.home_used = 1;
-                if (w < SQ_PROJECTS)
+                if (w <= SQ_DEMO)            /* (the fifth: the demo) */
                     project_open(w);
                 continue;
             }
             if (btn >> B_GLO & 1u) {         /* GLO held: the first five white keys mute the tracks */
                 if (w < SQ_TRACKS) {
                     sq_mute ^= (uint8_t)(1u << w);
-                    ui.rows = 0x1Fu;
-                    app_say(w == SQ_KIT ? "KIT" : w == 0u ? "TRACK 1" : w == 1u ? "TRACK 2" : w == 2u ? "TRACK 3" : "TRACK 4", sq_mute >> w & 1u ? "MUTED" : "PLAYS");
+                    ui.rows = 0x3Fu;
+                    app_say(w == SQ_TAPE ? "TAPE" : w == SQ_KIT ? "KIT" : w == 0u ? "TRACK 1" : w == 1u ? "TRACK 2" : w == 2u ? "TRACK 3" : "TRACK 4", sq_mute >> w & 1u ? "MUTED" : "PLAYS");
                 }
                 continue;
             }
             if (ui.seqv && !sq_rec) {        /* the sequencer's views: the keys are its steps, or the song's slots */
-                if (!ui.song)
+                if (!ui.song) {
+                    ui.pgheld = 1;           /* (the keys are these sixteen steps: they stay) */
                     step_key_down(k, now);
+                }
                 else if (w < SQ_SONG) {
                     ui.scur = sq_song_cur = (uint8_t)w;
+                    ui.sheld = 1;
                     ui.rows |= 3u;
                     ui.redraw = 1;
                     speak_screen(ANN_NOW, 300u);
@@ -1396,11 +1594,11 @@ static void input(void)
             raw[i] = 0;
         ui.rec_done = 1;
         step_touched();
-        app_say(TRK == SQ_KIT ? "KIT" : "TRACK", "CLEARED");
+        app_say(TRK == SQ_KIT ? "KIT" : TRK == SQ_TAPE ? "TAPE" : "TRACK", "CLEARED");
     }
     if (!(btn >> B_REC & 1u) && (ui.btn >> B_REC & 1u) && !ui.rec_done) {   /* REC tapped: what is played is written */
         sq_rec ^= 1u;
-        ui.rows = 0x1Fu;
+        ui.rows = 0x3Fu;
         app_say("RECORD", sq_rec ? (sq_on ? "ON" : "PLAY TO START") : "OFF");
     }
     if ((btn & ~ui.btn) >> B_HOME & 1u)
@@ -1417,8 +1615,9 @@ static void input(void)
             continue;
         if (k == B_OCTDN || k == B_OCTUP) {
             if (steps) {                     /* the steps shown: 16 at a time */
-                ui.pg = (uint8_t)clamp((int32_t)ui.pg + (k == B_OCTUP ? 1 : -1), 0, ((int32_t)sq_len(sq_patn, TRK) - 1) / 16);
-                ui.rows = 0x1Fu;
+                ui.pg = (uint8_t)clamp((int32_t)ui.pg + (k == B_OCTUP ? 1 : -1), 0, ((int32_t)sq_round(sq_patn) - 1) / 16);
+                ui.pgheld = 1;
+                ui.rows = 0x3Fu;
                 ui.redraw = 1;
             } else
                 octave_step(k == B_OCTUP ? 1 : -1);
@@ -1428,7 +1627,7 @@ static void input(void)
             else
                 ui.song ^= 1u;
             ui.st_key = 255u;
-            ui.rows = 0x3Fu;
+            ui.rows = 0xBFu;
             ui.redraw = 1;
             speak_screen(ANN_NOW, 300u);
         } else if (k == B_PLAY) {
@@ -1453,6 +1652,10 @@ static void input(void)
             } else
                 arp_mode = arp_last;
             app_say("ARP", ARP_MODE[arp_mode]);
+        } else if (k == B_ENV && ui.seqv && !ui.song) {   /* the sequencer's knobs: the track's mix, and back */
+            ui.mixpg ^= 1u;
+            ui.redraw = 1;
+            app_say("KNOBS", ui.mixpg ? "TRACK MIX" : "TEMPO AND TRACK");
         } else if (k == B_FX) {              /* the room holds, until pressed again */
             frozen ^= 1u;
             ev_push(AEV_FREEZE, frozen, 0);
@@ -1473,17 +1676,29 @@ static void input(void)
             }
         }
     }
-    if ((e = plat_enc(EN_PRESET)) != 0)
-        select_patch((uint32_t)((int32_t)cur + e + (int32_t)NPATCH * 8) % NPATCH);
+    if ((e = plat_enc(EN_PRESET)) != 0) {
+        if (TRK == SQ_TAPE) {                /* the tape track: the next TAPE patch that way (its reel and how it plays) */
+            uint32_t n = cur, i;
+            for (i = 0; i < NPATCH; i++) {
+                n = (n + (e > 0 ? 1u : NPATCH - 1u)) % NPATCH;
+                if (bank[n][R_MODEL] == RES_TAPE)
+                    break;
+            }
+            if (bank[n][R_MODEL] == RES_TAPE)
+                select_patch(n);
+        } else
+            select_patch((uint32_t)((int32_t)cur + e + (int32_t)NPATCH * 8) % NPATCH);
+    }
     if ((e = plat_enc(EN_ALGO)) != 0) {
         if (ui.seqv)                         /* the sequencer's view: the track */
             select_track((uint32_t)clamp((int32_t)TRK + e, 0, (int32_t)SQ_TRACKS - 1));
-        else if (TRK != SQ_KIT)
+        else if (TRK < SQ_KIT)
             set_byte(R_MODEL, (uint32_t)((int32_t)bank[cur][R_MODEL] + e + (int32_t)RES_MODELS * 8) % RES_MODELS);
     }
     if ((e = plat_enc(EN_SELECT)) != 0) {
         if (ui.seqv && ui.song) {            /* the song's view: the slot */
             ui.scur = sq_song_cur = (uint8_t)clamp((int32_t)ui.scur + e, 0, (int32_t)SQ_SONG - 1);
+            ui.sheld = 1;
             ui.rows |= 3u;
             speak_screen(ANN_NOW, 300u);
         } else if (ui.seqv) {                /* the pattern, from the next bar; with GLO held it takes this one along */
@@ -1499,7 +1714,7 @@ static void input(void)
             sq_next = (uint8_t)to;
             if (!sq_on)
                 sq_patn = (uint8_t)to;
-            ui.rows = 0x1Fu;
+            ui.rows = 0x3Fu;
         } else
             page = (uint8_t)(((int32_t)page + e + (int32_t)NPAGE * 8) % (int32_t)NPAGE);
         ui.redraw = 1;
@@ -1530,14 +1745,24 @@ static void input(void)
                 uint32_t pn = sq_patn % SQ_PATS;
                 if (ui.st_key != 255u)
                     step_knob(k, e);
-                else if (k == 0u)
+                else if (ui.mixpg) {         /* the track's place in the mix */
+                    uint8_t *m = &sq.mix[k][TRK];
+                    if (mix_has(k)) {
+                        if (k >= MX_SPACE) { /* (below nothing: as the sound asks) */
+                            int32_t v = *m == MX_SOUND ? (e > 0 ? 2 * e - 2 : -1) : (int32_t)*m + 2 * e;
+                            *m = (uint8_t)(v < 0 ? (int32_t)MX_SOUND : v > 127 ? 127 : v);
+                        } else
+                            *m = (uint8_t)clamp((int32_t)*m + 2 * e, 0, 127);
+                        ev_push(AEV_MIX, 0, TRK);
+                    }
+                } else if (k == 0u)
                     arp_bpm = (uint8_t)clamp((int32_t)arp_bpm + e, 40, 240);
                 else if (k == 1u)
                     sq.swing = (uint8_t)clamp((int32_t)sq.swing + e, 50, 75);
                 else if (k == 2u) {
                     sq.len[pn][TRK] = (uint8_t)clamp((int32_t)sq_len(pn, TRK) + e, 1, (int32_t)SQ_STEPS);
-                    ui.pg = (uint8_t)clamp(ui.pg, 0, ((int32_t)sq_len(pn, TRK) - 1) / 16);
-                    ui.rows = 0x1Fu;
+                    ui.pg = (uint8_t)clamp(ui.pg, 0, ((int32_t)sq_round(pn) - 1) / 16);
+                    ui.rows = 0x3Fu;
                 } else {
                     sq.level[TRK] = (uint8_t)clamp((int32_t)sq.level[TRK] + e * 2, 0, 127);
                     ev_push(AEV_LEVEL, sq.level[TRK], TRK);
@@ -1596,7 +1821,6 @@ static void input(void)
         /* PLAY lit on the beat's first half while it runs, red while recording; in the sequencer's view the keys show
          * the track's steps (half lit) and where it is (lit) */
         uint32_t lit = keys, mid = 0, i;
-        const uint32_t len = sq_len(sq_patn, TRK), at = sq_at(TRK);
         if (ui.seqv && ui.song && !sq_rec) { /* the song's slots: set ones half lit, the chosen one and the playing one lit */
             for (i = 0; i < SQ_SONG; i++)
                 if (sq.song[i] & 7u)
@@ -1605,11 +1829,11 @@ static void input(void)
             if (sq_on && sq.song_mode && ((sq_tick - 1u) & 3u) < 2u)
                 lit |= 1u << WHITE_K[sq_song_at % SQ_SONG];
         } else if (ui.seqv && !sq_rec) {
-            for (i = 0; i < 16u && ui.pg * 16u + i < len; i++)
-                if (step_has(step_at(ui.pg * 16u + i)))
+            for (i = 0; i < 16u; i++)
+                if (step_has(step_at(row_step(TRK, i))))
                     mid |= 1u << WHITE_K[i];
-            if (sq_on && at / 16u == ui.pg)
-                lit |= 1u << WHITE_K[at % 16u];
+            if (row_mark(TRK) >= 0)
+                lit |= 1u << WHITE_K[row_mark(TRK)];
             if (TRK == SQ_KIT && key_index(LANE, 11u, ui.lane) < 11u)
                 mid |= 1u << BLACK_K[key_index(LANE, 11u, ui.lane)];
         }
@@ -1738,13 +1962,13 @@ static void draw_plate_strip(uint32_t strip)
 /* Every part at once: five strips of sand where the plate is, a part each (the four sounds and the kit), in its
  * sound's colour, its figure its last note's, thrown about by how loud the part is now. A strip a pass of the main
  * loop, as the plate's are; the same arithmetic a pixel, on about as many pixels. */
-#define LN_H 28u
+#define LN_H 23u
 #define LN_Y 32u
-static float ln_lv[RES_PARTS], ln_phase[RES_PARTS];
+static float ln_lv[SQ_TRACKS], ln_phase[SQ_TRACKS];
 
 static float part_level(uint32_t t)                      /* how loud part t is, 0..1 as the strips show it */
 {
-    float lv = res_part_level(t);
+    float lv = t == SQ_TAPE ? tape_level(0u) : res_part_level(t);
     if (t == 0u && panel_tape)
         lv = tape_level(2u);
     return fm_minf(1.0f, fm_sqrtf(lv) * 1.15f);          /* (the root: a quiet part still shows) */
@@ -1753,8 +1977,8 @@ static float part_level(uint32_t t)                      /* how loud part t is, 
 static void draw_lane(uint32_t l)
 {
     draws++;
-    static const char *const TAG[RES_PARTS] = {"1", "2", "3", "4", "K"};
-    const uint32_t m = l == 0u ? bank[sq.patch[0] % NPATCH][R_MODEL] : res_part_model(l);
+    static const char *const TAG[SQ_TRACKS] = {"1", "2", "3", "4", "K", "T"};
+    const uint32_t m = l == SQ_TAPE ? RES_TAPE : l == 0u ? bank[sq.patch[0] % NPATCH][R_MODEL] : res_part_model(l);
     const float in = sq_mute >> l & 1u ? 0.0f : part_level(l);
     uint32_t x, y;
     int32_t q, w, ring, e0, spread, gain;
@@ -1774,7 +1998,7 @@ static void draw_lane(uint32_t l)
     gain = 5 + (int32_t)(lv * 27.0f);                     /* at rest the figure is only just there: what plays stands out */
     cv_begin(PL_W, LN_H - 2u, C_BLACK);
     for (y = 0; y < LN_H - 2u; y++) {
-        const uint32_t py = 20u + y * 4u;                 /* the figure's middle hundred lines, a line in four */
+        const uint32_t py = 20u + y * 5u;                 /* the figure's middle hundred lines, a line in five */
         const int32_t ya = pl_y[0][py], yb = pl_y[1][py], yc = pl_y[2][py], yd = pl_y[3][py];
         const int32_t dy = (int32_t)py - PL_H / 2;
         uint16_t *row = cv_px + y * PL_W;
@@ -1808,8 +2032,8 @@ static void draw_lane(uint32_t l)
 static int all_now(uint32_t now)                         /* every part shown: asked for, or (AUTO) more than the one plays */
 {
     uint32_t t;
-    for (t = 0; t < RES_PARTS; t++)
-        if (t != TRK && res_part_level(t) > 0.008f)
+    for (t = 0; t < SQ_TRACKS; t++)
+        if (t != TRK && (t == SQ_TAPE ? tape_level(0u) : res_part_level(t)) > 0.008f)
             ui.multi_t = now ? now : 1u;         /* (0: never) */
     if (ui.view != VIEW_AUTO)
         return ui.view == VIEW_ALL;
@@ -1820,7 +2044,7 @@ static void draw_plate(void)                             /* all of it at once (a
 {
     uint32_t s;
     if (ui.all) {
-        for (s = 0; s < RES_PARTS; s++)
+        for (s = 0; s < SQ_TRACKS; s++)
             draw_lane(s);
         ui.lane_at = 0;
         return;
@@ -1974,7 +2198,7 @@ void app_splash(void)                                    /* before anything is u
 
 /* ---- the sequencer's view: a row a track, sixteen steps across; under each row, where the track is ---- */
 #define SQ_ROW_Y 34
-#define SQ_ROW_H 28
+#define SQ_ROW_H 23
 #define SQ_CELL_X 28
 #define SQ_CELL_W 13
 #define C_REC RGB(255, 70, 50)
@@ -1992,40 +2216,40 @@ static void draw_row(uint32_t t)
     const uint32_t p = sq_patn % SQ_PATS, len = sq_len(p, t), sel = t == TRK, kit = t == SQ_KIT;
     const uint32_t m = kit ? RES_KIT : bank[sq.patch[t]][R_MODEL], muted = sq_mute >> t & 1u;
     const uint16_t col = muted ? C_DIM : model_colour(m, sel ? 100 : 40), soft = model_colour(m, sel ? 45 : 22);
-    static const char *const TAG[SQ_TRACKS] = {"1", "2", "3", "4", "K"};
+    static const char *const TAG[SQ_TRACKS] = {"1", "2", "3", "4", "K", "T"};
     uint32_t i, k;
     cv_begin(240, SQ_ROW_H, C_BLACK);
     if (sel)
-        cv_rect(0, 3, 3, 18, col);
-    cv_text(9, 5, &FONT_B, TAG[t], muted ? C_DIM : sel ? C_WHITE : C_GRAY);
-    for (i = 0; i < 16u && ui.pg * 16u + i < len; i++) {
-        const sq_step_t *s = &sq_pat[p].st[t][ui.pg * 16u + i];
+        cv_rect(0, 2, 3, 15, col);
+    cv_text(9, 2, &FONT_B, TAG[t], muted ? C_DIM : sel ? C_WHITE : C_GRAY);
+    for (i = 0; i < 16u; i++) {
+        const sq_step_t *s = &sq_pat[p].st[t][row_step(t, i)];
         const int32_t x = SQ_CELL_X + (int32_t)i * SQ_CELL_W;
+        const uint32_t again = ui.pg * 16u + i >= len;   /* the track gone round again: fainter */
         uint32_t any = 0, mine = 0;
         for (k = 0; k < SQ_NOTES; k++)
             if (s->vel[k]) {
                 any = 1;
                 mine |= !kit || !sel || s->note[k] % 12u == ui.lane;
             }
-        cv_rect(x, 3, SQ_CELL_W - 2, 18, mine ? col : (i & 4u) ? C_LINE : C_DIM);
+        cv_rect(x, 2, SQ_CELL_W - 2, 15, mine ? (again ? soft : col) : again ? C_LINE : (i & 4u) ? C_LINE : C_DIM);
         if (any && !mine)                                /* the kit's other drums there */
-            cv_rect(x, 16, SQ_CELL_W - 2, 5, soft);
+            cv_rect(x, 12, SQ_CELL_W - 2, 5, soft);
         if (mine && s->miss)                             /* a step that may stay silent: a notch */
-            cv_rect(x + SQ_CELL_W - 6, 3, 4, 4, C_BLACK);
+            cv_rect(x + SQ_CELL_W - 6, 2, 4, 4, C_BLACK);
     }
     if (!kit)                                            /* a note longer than its step: a line as far as it lasts */
-        for (i = 0; i < 16u && ui.pg * 16u + i < len; i++) {
-            const sq_step_t *s = &sq_pat[p].st[t][ui.pg * 16u + i];
+        for (i = 0; i < 16u; i++) {
+            const sq_step_t *s = &sq_pat[p].st[t][row_step(t, i)];
             if ((s->vel[0] || s->vel[1] || s->vel[2] || s->vel[3]) && s->len > 4u) {
                 int32_t w = ((int32_t)s->len - 4) * SQ_CELL_W / 4, room = (16 - (int32_t)i - 1) * SQ_CELL_W;
-                cv_rect(SQ_CELL_X + (int32_t)i * SQ_CELL_W + SQ_CELL_W - 2, 10, w < room ? w : room, 3, soft);
+                cv_rect(SQ_CELL_X + (int32_t)i * SQ_CELL_W + SQ_CELL_W - 2, 8, w < room ? w : room, 3, soft);
             }
         }
     {                                                    /* where the track is (draw_marks moves it from here) */
-        const uint32_t at = sq_at(t);
-        ui.mark[t] = (int8_t)(sq_on && at / 16u == ui.pg ? (int32_t)(at % 16u) : -1);
+        ui.mark[t] = (int8_t)row_mark(t);
         if (ui.mark[t] >= 0)
-            cv_rect(SQ_CELL_X + ui.mark[t] * SQ_CELL_W, 23, SQ_CELL_W - 2, 3, C_WHITE);
+            cv_rect(SQ_CELL_X + ui.mark[t] * SQ_CELL_W, 19, SQ_CELL_W - 2, 3, C_WHITE);
     }
     cv_blit(0, (uint32_t)(SQ_ROW_Y + (int32_t)t * SQ_ROW_H));
 }
@@ -2034,9 +2258,8 @@ static void draw_marks(void)                             /* each track's place, 
 {
     uint32_t t;
     for (t = 0; t < SQ_TRACKS; t++) {
-        const uint32_t at = sq_at(t);
-        const int32_t to = sq_on && at / 16u == ui.pg ? (int32_t)(at % 16u) : -1;
-        const uint32_t y = (uint32_t)(SQ_ROW_Y + (int32_t)t * SQ_ROW_H + 23);
+        const int32_t to = row_mark(t);
+        const uint32_t y = (uint32_t)(SQ_ROW_Y + (int32_t)t * SQ_ROW_H + 19);
         if (to == ui.mark[t])
             continue;
         if (ui.mark[t] >= 0)
@@ -2120,7 +2343,8 @@ static void draw_song_knobs(uint16_t hi, uint16_t mid)   /* the bottom band in t
 
 static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in the sequencer's view */
 {
-    static const char *const NAME[2][4] = {{"TEMPO", "SWING", "LENGTH", "LEVEL"}, {"NOTE", "VELOCITY", "LENGTH", "CHANCE"}};
+    static const char *const NAME[3][4] = {{"TEMPO", "SWING", "LENGTH", "LEVEL"}, {"NOTE", "VELOCITY", "LENGTH", "CHANCE"}, {"PAN", "WIDTH", "SPACE", "ECHO"}};
+    const uint32_t mixp = ui.mixpg && ui.st_key == 255u;
     const uint32_t held = ui.st_key != 255u, pn = sq_patn % SQ_PATS, len = sq_len(pn, TRK);
     const sq_step_t *s = step_at(ui.st_idx);
     char t[24];
@@ -2132,7 +2356,13 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
     for (k = 0; k < 4u; k++) {
         int32_t x = 6 + (int32_t)k * 59, bar;
         const felucca_font_t *f = &FONT_B;
-        if (!held) {
+        if (mixp) {
+            const uint32_t v = sq.mix[k][TRK];
+            mix_text(k, t);
+            bar = !mix_has(k) || v == MX_SOUND ? 0 : (int32_t)v * 48 / 127;
+            if (v == MX_SOUND && mix_has(k))
+                f = &FONT_XS;
+        } else if (!held) {
             const uint32_t v[4] = {arp_bpm, sq.swing, len, sq.level[TRK]};
             int_text((int32_t)v[k], t);
             bar = k == 0u ? ((int32_t)arp_bpm - 40) * 48 / 200 : k == 1u ? ((int32_t)sq.swing - 50) * 48 / 25 : k == 2u ? (int32_t)len * 48 / 64 : (int32_t)sq.level[TRK] * 48 / 127;
@@ -2156,7 +2386,7 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
             int_text(100 - (int32_t)s->miss, t);
             bar = (100 - (int32_t)s->miss) * 48 / 100;
         }
-        cv_text(x, 6, &FONT_XS, NAME[held][k], C_GRAY);
+        cv_text(x, 6, &FONT_XS, NAME[mixp ? 2u : held][k], C_GRAY);
         cv_text(x, f == &FONT_XS ? 24 : 20, f, t, C_WHITE);
         cv_rect(x, 42, 48, 3, C_LINE);
         cv_rect(x, 42, bar, 3, hi);
@@ -2166,13 +2396,13 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
         text_cat(t, "REC  KEYS PLAY");
     else {
         char n[8];
-        text_cat(t, held ? "STEP " : TRK == SQ_KIT ? DRUM_NAME[ui.lane % 12u] : "STEPS");
+        text_cat(t, mixp ? "MIX  STEPS" : held ? "STEP " : TRK == SQ_KIT ? DRUM_NAME[ui.lane % 12u] : "STEPS");
         text_cat(t, " ");
         int_text(held ? (int32_t)ui.st_idx + 1 : (int32_t)ui.pg * 16 + 1, n);
         text_cat(t, n);
         if (!held) {
             text_cat(t, "-");
-            int_text((int32_t)(ui.pg * 16u + 16u < len ? ui.pg * 16u + 16u : len), n);
+            int_text((int32_t)ui.pg * 16 + 16, n);
             text_cat(t, n);
         }
     }
@@ -2200,7 +2430,7 @@ static void draw(void)
         int32_t x = cv_text(8, 5, &FONT_B, ui.msg[0], C_WHITE);
         cv_text(x + 8, 5, &FONT_B, ui.msg[1], hi);
     } else if (ui.seqv) {                                /* the track and its sound; the pattern and the tempo */
-        static const char *const TRACK[SQ_TRACKS] = {"T1", "T2", "T3", "T4", "KIT"};
+        static const char *const TRACK[SQ_TRACKS] = {"T1", "T2", "T3", "T4", "KIT", "TAPE"};
         char nm[11];
         int32_t x = cv_text(8, 5, &FONT_B, ui.song ? "SONG" : TRACK[TRK], hi);
         for (k = 0; k < 10u; k++)
@@ -2239,9 +2469,9 @@ static void draw(void)
     }
     cv_blit(0, 0);
     if (ui.seqv) {
-        if (ui.rows & 0x20u) {                           /* (just come to this view: what was there cleared) */
+        if (ui.rows & 0x80u) {                           /* (just come to this view: what was there cleared) */
             lcd_fill(0, 30, 240, 144, C_BLACK);
-            ui.rows = 0x1Fu;
+            ui.rows = 0x3Fu;
         }
         if (ui.song)
             draw_song_knobs(hi, mid);
@@ -2349,10 +2579,26 @@ void app_frame(void)
         ui.redraw = 1;
     }
     if (ui.seqv) {                           /* the sequencer's view: the bands, then a row a pass, then the playheads */
+        ui.was_seq = 1;
         if (sq_touch) {                      /* (written by the audio side as it records) */
             ui.rows |= sq_touch;
             sq_touch = 0;
         }
+        if (sq_on && sq.song_mode && !ui.sheld && ui.scur != sq_song_at) {   /* the frame goes with the slot that plays */
+            ui.scur = sq_song_at;
+            ui.rows |= 3u;
+            ui.redraw = 1;
+        } else if (!sq_on && ui.scur != sq_song_cur) {   /* stopped: back on the slot it starts from */
+            ui.scur = sq_song_cur;
+            ui.rows |= 3u;
+            ui.redraw = 1;
+        }
+        if (!sq_on)
+            ui.sheld = 0;
+        if (!sq_on)
+            ui.pgheld = 0;
+        if (!ui.song)
+            rows_place();
         if (ui.song && (sq_song_at != ui.song_seen || sq_on != ui.on_seen)) {   /* the song moved on: its slots again */
             ui.song_seen = sq_song_at;
             ui.on_seen = sq_on;
@@ -2362,7 +2608,7 @@ void app_frame(void)
         if (ui.redraw) {
             ui.redraw = 0;
             draw();
-        } else if (ui.rows & 0x1Fu) {
+        } else if (ui.rows & 0x3Fu) {
             uint32_t t;
             for (t = 0; !(ui.rows >> t & 1u); t++)
                 ;
@@ -2379,8 +2625,9 @@ void app_frame(void)
         }
         return;
     }
-    if ((uint8_t)all_now(now) != ui.all) {   /* the plate, or a strip a part: what was there cleared */
-        ui.all ^= 1u;
+    if ((uint8_t)all_now(now) != ui.all || ui.was_seq) {   /* the plate, or a strip a part (or back from the sequencer's view): what was there cleared */
+        ui.all = (uint8_t)all_now(now);
+        ui.was_seq = 0;
         lcd_fill(0, 30, 240, 144, C_BLACK);
         pl_strip = 0u;
         ui.redraw = 1;
@@ -2394,7 +2641,7 @@ void app_frame(void)
             if (ui.lane_at == 0u)
                 ui.lane_t = now;
             draw_lane(ui.lane_at);
-            ui.lane_at = (uint8_t)((ui.lane_at + 1u) % RES_PARTS);
+            ui.lane_at = (uint8_t)((ui.lane_at + 1u) % SQ_TRACKS);
         }
     } else if (pl_strip || ((fx_level() > 0.004f || pl_lv > 0.02f) && now - pl_last >= 60u)) {   /* sounding: the sand moves */
         if (pl_strip == 0u)
@@ -2452,19 +2699,27 @@ int app_expect(const char *what, int *got)
         *got = sq_mute;
     else if (!strcmp(what, "song"))          /* the slot that plays */
         *got = sq_song_at + 1;
+    else if (!strncmp(what, "rowstep", 7) && what[7] >= '1' && what[7] <= '6')   /* the step of a track under the first key */
+        *got = ui.off[what[7] - '1'];
+    else if (!strcmp(what, "steppage"))      /* the sixteen steps shown: 0 the first */
+        *got = ui.pg;
+    else if (!strcmp(what, "slot"))          /* the slot framed in the song's view */
+        *got = ui.scur + 1;
     else if (!strcmp(what, "songmode"))
         *got = sq.song_mode;
     else if (!strcmp(what, "bars"))
         *got = (int)song_bars();
     else if (!strcmp(what, "view"))          /* 0 the sound, 1 the steps, 2 the song */
         *got = ui.seqv ? 1 + ui.song : 0;
-    else if (!strcmp(what, "oldsave"))       /* (a test's: the open project's settings written as the first build did, 33 bytes) */
-        *got = plat_store_save(proj_obj(sq_proj, 0u), &sq, 33u);
+    else if (!strcmp(what, "model"))         /* the chosen track's sound's model (RES_*) */
+        *got = cur_patch()[R_MODEL];
+    else if (!strncmp(what, "mix", 3) && what[3] >= '1' && what[3] <= '4')   /* the chosen track's mix value 1..4 */
+        *got = sq.mix[what[3] - '1'][TRK];
     else if (!strcmp(what, "viewmode"))      /* 0 as it suits, 1 every part, 2 the one sound */
         *got = ui.view;
     else if (!strcmp(what, "allparts"))      /* 1: the plate shows a strip a part */
         *got = ui.all;
-    else if (!strncmp(what, "level", 5) && what[5] >= '1' && what[5] <= '5')   /* part 1..5's, in thousandths */
+    else if (!strncmp(what, "level", 5) && what[5] >= '1' && what[5] <= '6')   /* part 1..5's, in thousandths */
         *got = (int)(part_level((uint32_t)(what[5] - '1')) * 1000.0f);
     else if (!strcmp(what, "project"))
         *got = sq_proj + 1;

@@ -21,3 +21,16 @@ run seq build/host/seq
 python3 tests/seq_check.py build/host/seq
 run view build/host/view
 run quiet build/host/quiet
+mkdir -p build/host/migrate
+gunzip -c tests/saved-by-0.4.1.flash.gz > build/host/migrate/saved-by-0.4.1.flash
+run migrate build/host/migrate
+run tape build/host/tape
+python3 tests/tape_check.py build/host/tape
+run mix build/host/mix
+run mix_pan build/host/mix
+python3 tests/mix_check.py build/host/mix
+run leave build/host/leave
+"$PY" tests/leave_check.py build/host/leave/leave.png
+run follow build/host/follow
+run pagefollow build/host/pagefollow
+run demo build/host/demo

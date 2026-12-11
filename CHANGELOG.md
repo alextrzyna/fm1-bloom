@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5 (beta)
+
+- **A tape track.** The sequencer has a sixth track: the tape's voices. A step plays a slice of the reel (a held
+  note plays on through it), PRESET on that track chooses among the TAPE sounds, and it has a strip in the
+  every-part view. It is the same deck MIDI channel 5 plays.
+- **Six patterns a project,** A to F (there were four).
+- **A mix for every track.** In the sequencer's view ENV turns the four knobs into the chosen track's PAN, WIDTH,
+  SPACE (how much goes to the room) and ECHO (how much goes to the delay). ENV again gives the tempo's knobs back.
+  It is saved with the project.
+- **A demo song.** Hold HOME and tap the fifth white key, then PLAY: a whole song, six patterns chained, made with
+  nothing but the sequencer. It lives in the firmware; change it as you like, nothing of it is kept, and your four
+  projects are untouched.
+- **The screen keeps up with what plays.** The steps' view is one timeline for all six tracks, as long as the
+  longest: a shorter track is drawn going round again, fainter, and the playhead is one column. It follows the
+  playhead through a longer pattern, until you touch a step or OCT. In the song's view the frame follows the slot that plays, until
+  you choose a slot.
+- **Fixed:** going from the sequencer's view back to the strips left marks between them.
+- Projects saved by 0.3 to 0.4.1 open as they were, with an empty tape track and two more empty patterns. An older
+  BLOOM cannot read a project this one has saved: installing an older version again shows those projects empty.
+
 ## 0.4.1 (beta)
 
 - **Fixed: clicks while playing over MIDI.** Since 0.3 a program change on MIDI channel 1 made the project save

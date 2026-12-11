@@ -1,0 +1,33 @@
+# from the song's view to every part's strips while it plays: nothing of the song's view stays between the strips
+master 4096
+wait 2800
+tap SEQ
+wait 100
+tapkey w0
+tapkey w4
+turn ALGO 1
+tapkey w2
+turn ALGO 3
+tapkey w0
+tap SEQ
+wait 100
+expect view 2
+tapkey w0
+turn K1 1
+tapkey w1
+turn K1 1
+tap PLAY
+wait 1500
+tap EDIT
+wait 1500
+expect allparts 1
+tap SEQ
+tap SEQ
+wait 1000
+expect view 2
+tap EDIT
+wait 1500
+expect view 0
+expect allparts 1
+shot leave.png
+tap PLAY

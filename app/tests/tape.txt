@@ -1,0 +1,77 @@
+# the tape track: the sixth, the film voices as steps
+master 4096
+wait 2800
+tap SEQ
+turn ALGO 5
+wait 100
+expect track 6
+expect model 5
+expect steps 0
+shot tape_empty.png
+# its sounds are the TAPE patches only
+turn PRESET 1
+wait 100
+expect model 5
+turn PRESET 1
+wait 100
+expect model 5
+turn PRESET -2
+wait 100
+expect model 5
+# two steps, half a bar apart: two words, each on its step
+tapkey w0
+tapkey w8
+expect steps 2
+wait 3000
+wav tape.wav
+tap PLAY
+wait 1950
+tap PLAY
+wait 1500
+wavstop
+shot tape_steps.png
+# its level, on knob 4
+turn K4 -25
+wait 100
+wav tape_low.wav
+tap PLAY
+wait 1950
+tap PLAY
+wait 1500
+wavstop
+turn K4 25
+# muted with GLO and the sixth white key
+press GLO
+tapkey w5
+release GLO
+wait 100
+expect muted 32
+wav tape_muted.wav
+tap PLAY
+wait 1950
+tap PLAY
+wait 500
+wavstop
+press GLO
+tapkey w5
+release GLO
+# a key played on the tape track while it records is a step
+tap REC
+wait 50
+tap PLAY
+wait 600
+key 4 down 100
+wait 150
+key 4 up
+wait 1500
+tap PLAY
+tap REC
+wait 200
+expect steps 3
+# the sound's view with everything playing: six strips
+tap EDIT
+tap PLAY
+wait 700
+expect allparts 1
+shot six.png
+tap PLAY
