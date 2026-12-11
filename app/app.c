@@ -270,7 +270,10 @@ static struct {
     uint32_t tick;
 } sq_skip[8];                                            /* notes written ahead of their step: heard already */
 
-static void part_on(uint32_t t, uint32_t note, uint32_t vel)
+static void part_on_with(uint32_t t, uint32_t note, uint32_t vel, const res_lock_t *lk);
+static void part_on(uint32_t t, uint32_t note, uint32_t vel) { part_on_with(t, note, vel, 0); }
+
+static void part_on_with(uint32_t t, uint32_t note, uint32_t vel, const res_lock_t *lk)   /* lk: a step's locks (0: none) */
 {
     vis_pnote[t % SQ_TRACKS] = (uint8_t)note;
     if (t == SQ_TAPE)                                    /* (deck 0's first slice is note 36: the panel's first key, 53, plays it) */
@@ -279,9 +282,9 @@ static void part_on(uint32_t t, uint32_t note, uint32_t vel)
         if (panel_tape)                                  /* the keys from F: the reel's slices (the octave: the next sixteen) */
             tape_note_on(2u, note, vel);
         else
-            res_note_on(note, vel);
+            res_part_note_on_with(0u, note, vel, lk);
     } else
-        res_part_note_on(t, note, vel);
+        res_part_note_on_with(t, note, vel, lk);
 }
 
 static void part_off(uint32_t t, uint32_t note)
@@ -328,7 +331,7 @@ static void sq_song_go(uint32_t slot, uint32_t T)        /* the song's slot begi
 
 static float sq_step_len(void) { return 44117.6f * 15.0f / (float)(arp_bpm < 40u ? 40u : arp_bpm); }
 
-static void sq_play(uint32_t t, uint32_t note, uint32_t vel, float len)
+static void sq_play(uint32_t t, uint32_t note, uint32_t vel, float len, const res_lock_t *lk)
 {
     uint32_t i, pick = 0;
     for (i = 0; i < 16u; i++)
@@ -347,7 +350,41 @@ static void sq_play(uint32_t t, uint32_t note, uint32_t vel, float len)
     sq_act[i].trk = (uint8_t)t;
     sq_act[i].note = (uint8_t)note;
     sq_act[i].left = len;
-    part_on(t, note, vel);
+    part_on_with(t, note, vel, lk);
+}
+
+/* The locks of a step (the kit: of one of its drums), as the note they make: the track's sound with the locked
+ * settings in it, and the note's own pan, room and echo. 0: the step has none. (A lock of a setting the track's
+ * sound has not got is passed over.) */
+static int sq_step_lock(uint32_t pat, uint32_t trk, uint32_t step, uint32_t lane, res_lock_t *lk)
+{
+    const sq_locks_t *l = &sq.locks[pat % SQ_PATS];
+    const uint32_t idx = (trk % SQ_TRACKS) * SQ_STEPS + step % SQ_STEPS, n = l->n < SQ_LOCKS ? l->n : SQ_LOCKS;
+    const uint8_t *base;
+    uint32_t i, k;
+    for (i = 0; i < n; i++)
+        if (lk_idx(l->rec[i]) == idx && lk_lane(l->rec[i]) == lane)
+            break;
+    if (i == n || trk >= SQ_KIT)
+        return 0;
+    base = res_part_patch_now(trk);
+    for (k = 0; k < RES_PATCH; k++)
+        lk->sound[k] = base[k];
+    lk->pan = lk->space = lk->echo = -1;
+    for (; i < n; i++) {
+        const uint32_t what = l->rec[i][1] >> 1 & 15u, v = l->rec[i][2] & 127u;
+        if (lk_idx(l->rec[i]) != idx || lk_lane(l->rec[i]) != lane)
+            continue;
+        if (what <= 6u && lk->sound[R_MODEL] < RES_KIT)
+            lk->sound[R_DECAY + what] = (uint8_t)(v > 99u ? 99u : v);
+        else if (what == LK_PAN)
+            lk->pan = (int16_t)v;
+        else if (what == LK_SPACE)
+            lk->space = (int16_t)v;
+        else if (what == LK_ECHO)
+            lk->echo = (int16_t)v;
+    }
+    return 1;
 }
 
 static void sq_start(void)
@@ -405,7 +442,10 @@ static void sq_fire(void)                                /* the next step of eve
     }
     p = sq_patn;
     for (t = 0; t < SQ_TRACKS; t++) {
-        const sq_step_t *s = &sq_pat[p].st[t][(T - sq_base) % sq_len(p, t)];
+        const uint32_t at = (T - sq_base) % sq_len(p, t);
+        const sq_step_t *s = &sq_pat[p].st[t][at];
+        res_lock_t lock;
+        int locked = -1;                                 /* (looked for once a note of the step is to sound) */
         if (sq_mute >> t & 1u)
             continue;
         if (s->miss) {
@@ -425,7 +465,9 @@ static void sq_fire(void)                                /* the next step of eve
                 sq_skip[i].tick = 0u;
                 continue;
             }
-            sq_play(t, s->note[k], s->vel[k], (float)(s->len ? s->len : 4u) * 0.25f * step);
+            if (locked < 0)
+                locked = sq_step_lock(p, t, at, 0u, &lock);
+            sq_play(t, s->note[k], s->vel[k], (float)(s->len ? s->len : 4u) * 0.25f * step, locked ? &lock : 0);
         }
     }
     sq_span = 2.0f * step * (T & 1u ? 1.0f - sw : sw);   /* swing: the even steps long, the odd ones short */

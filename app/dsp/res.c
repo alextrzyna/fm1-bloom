@@ -42,6 +42,9 @@ typedef struct {
     const uint8_t *pp;             /* its patch: the part's, or the kit's */
     uint8_t part, kit;
     uint8_t sus;                   /* held by the pedal after its key */
+    uint8_t lk;                    /* a locked note's own place: bit 0 its pan, 1 its room, 2 its echo (lpan, lsend, lecho) */
+    uint8_t own[RES_PATCH];        /* and its own patch (pp is this) */
+    float lpan, lsend, lecho;
     float gain, send;
     float cs[4];                   /* the part's colour: the filter's two states, the crusher's phase and held sample */
 } voice_t;
@@ -53,6 +56,7 @@ static uint8_t part[RES_PARTS][RES_PATCH];
 typedef struct {
     uint8_t active, slot, bus, flam;
     uint8_t note, held;            /* a part's drum: its key, and whether it is down (1) or let go under the pedal (2) */
+    uint8_t long_;                 /* its DECAY is past 70: a bass, damped when its key is let go (drum_release) */
     float ph, ph2, f, ov, ratio, bend, ea, da, ep, dp, en, dn, nlp, nl1, nl2, nc, ncl, namt, tamt, amp, send, click, clp, pl, pr;
     uint32_t rng, t;
 } drum_t;
@@ -380,6 +384,7 @@ static void voice_start(voice_t *v, const uint8_t *pp, uint32_t prt, uint32_t ki
     for (i = 0; i < RES_POOL; i++)
         v->dl[i] = 0.0f;
     v->pp = pp;
+    v->lk = 0;
     v->part = (uint8_t)prt;
     v->kit = (uint8_t)kit;
     v->model = pp[R_MODEL];
@@ -795,7 +800,7 @@ static float bowl_render(voice_t *v, float *out, uint32_t n)
 }
 
 /* ------------------------------------------------------------------ drums --- */
-static void drum_start(const uint8_t *p, uint32_t slot, uint32_t note, uint32_t vel, uint32_t bus)
+static void drum_start(const uint8_t *p, uint32_t slot, uint32_t note, uint32_t vel, uint32_t bus, const res_lock_t *lk)
 {
     drum_t *d = &drum[0];
     uint32_t i;
@@ -837,8 +842,13 @@ static void drum_start(const uint8_t *p, uint32_t slot, uint32_t note, uint32_t 
         d->send *= part_send[RES_KITPART] < 0.0f ? 1.0f : part_send[RES_KITPART] * 2.0f;
     else if (part_send[slot - 12u] >= 0.0f)
         d->send = part_send[slot - 12u];
+    if (lk && lk->space >= 0)                             /* a locked note: its own room and pan */
+        d->send = (float)(lk->space > 127 ? 127 : lk->space) * (1.0f / 127.0f);
+    d->long_ = p[R_DECAY] > 70u;
     {
         float pan = slot < 12u ? KITPAN[slot] + part_pan[RES_KITPART] : part_pan[slot - 12u];
+        if (lk && lk->pan >= 0)
+            pan = (slot < 12u ? KITPAN[slot] : 0.0f) + fm_clampf(((float)lk->pan - 64.0f) * (1.0f / 63.0f), -1.0f, 1.0f);
         d->pl = fm_clampf(1.0f - pan, 0.0f, 1.0f);
         d->pr = fm_clampf(1.0f + pan, 0.0f, 1.0f);
     }
@@ -947,7 +957,11 @@ static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, ui
 /* ------------------------------------------------------------------ notes --- */
 const uint8_t *res_kit_patch(uint32_t slot) { return KIT[slot % 12u]; }
 
-void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
+const uint8_t *res_part_patch_now(uint32_t prt) { return part[prt < RES_PARTS ? prt : 0u]; }
+
+void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel) { res_part_note_on_with(prt, note, vel, 0); }
+
+void res_part_note_on_with(uint32_t prt, uint32_t note, uint32_t vel, const res_lock_t *lk)
 {
     uint32_t i, pick = 0, best = 0xFFFFFFFFu, load[2] = {0u, 0u}, kit = 0u;
     const uint8_t *pp;
@@ -956,6 +970,8 @@ void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
     vel &= 127u;
     prt = prt < RES_PARTS ? prt : 0u;
     pp = part[prt];
+    if (lk && prt != RES_KITPART && pp[R_MODEL] < RES_KIT && lk->sound[R_MODEL] < RES_KIT)
+        pp = lk->sound;                                   /* a locked note of a sound: the patch it brings */
     if (prt != RES_KITPART && pp[R_MODEL] == RES_TAPE)
         return;
     if (prt == RES_KITPART || pp[R_MODEL] == RES_KIT) {   /* the kit: the note's pitch class is the sound */
@@ -967,12 +983,12 @@ void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
                 if (drum[i].active && drum[i].slot == 10u)
                     drum[i].dn = drum[i].dn < 0.995f ? drum[i].dn : 0.995f;
         if (pp[R_MODEL] == RES_DRUM) {
-            drum_start(pp, slot, pp[KIT_NOTE], vel, 1u);
+            drum_start(pp, slot, pp[KIT_NOTE], vel, 1u, 0);
             return;
         }
         note = pp[KIT_NOTE];
     } else if (pp[R_MODEL] == RES_DRUM) {
-        drum_start(pp, 12u + prt, note, vel, prt ? 1u : 0u);
+        drum_start(pp, 12u + prt, note, vel, prt ? 1u : 0u, lk);
         return;
     }
     for (i = 0; i < RES_NV; i++)
@@ -982,7 +998,7 @@ void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
         /* a free voice of the half (the core) with less to do, then the oldest released, then the oldest */
         int c = !v->active ? 0 : !v->down ? 1 : 2;
         uint32_t key = c ? v->age : load[i & 1u];
-        if (v->active && v->note == note && v->pp == pp && v->model == pp[R_MODEL]) {   /* struck again as it rings */
+        if (!lk && v->active && v->note == note && v->pp == pp && v->model == pp[R_MODEL]) {   /* struck again as it rings */
             voice_strike(v, vel);
             return;
         }
@@ -992,15 +1008,28 @@ void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
             pick = i;
         }
     }
+    if (lk && !kit) {                                     /* its patch kept with the voice: the part's may change under it */
+        voice_t *v = &voice[pick];
+        for (i = 0; i < RES_PATCH; i++)
+            v->own[i] = pp[i];
+        voice_start(v, v->own, prt, 0u, note, vel);
+        if (lk->pan >= 0)
+            v->lk |= 1u, v->lpan = fm_clampf(((float)lk->pan - 64.0f) * (1.0f / 63.0f), -1.0f, 1.0f);
+        if (lk->space >= 0)
+            v->lk |= 2u, v->lsend = (float)(lk->space > 127 ? 127 : lk->space) * (1.0f / 127.0f);
+        if (lk->echo >= 0)
+            v->lk |= 4u, v->lecho = (float)(lk->echo > 127 ? 127 : lk->echo) * (1.0f / 127.0f);
+        return;
+    }
     voice_start(&voice[pick], pp, prt, kit, note, vel);
 }
 
 /* A long drum played from the keys is a bass (808 BASS rings three seconds): let ring, a line of them is one boom.
  * So a drum whose DECAY is past 70 is damped when its key is let go (gone in 40 ms); a shorter one, a drum, rings out. */
-static void drum_release(drum_t *d, uint32_t prt)
+static void drum_release(drum_t *d)
 {
     d->held = 0;
-    if (part[prt][R_DECAY] > 70u) {
+    if (d->long_) {
         const float rel = fm_exp2f(-9.966f / (FS * 0.04f));
         if (d->da > rel)
             d->da = rel;
@@ -1016,7 +1045,7 @@ void res_part_note_off(uint32_t prt, uint32_t note)
                 if (part_sus[prt])
                     drum[i].held = 2u;
                 else
-                    drum_release(&drum[i], prt);
+                    drum_release(&drum[i]);
             }
     for (i = 0; i < RES_NV; i++)
         if (voice[i].active && voice[i].down && !voice[i].kit && voice[i].part == prt && voice[i].note == (note & 127u)) {
@@ -1045,7 +1074,7 @@ void res_part_sustain(uint32_t prt, int on)              /* the sustain pedal: n
         }
     for (i = 0; i < NDRUM; i++)
         if (drum[i].active && drum[i].held == 2u && drum[i].slot == 12u + prt)
-            drum_release(&drum[i], prt);
+            drum_release(&drum[i]);
 }
 
 void res_part_bend(uint32_t prt, float semitones)        /* pitch bend: heard from the next block, on sounding notes too */
@@ -1275,9 +1304,9 @@ void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half)   /* the voices 
                 bus->a[s] += t[s] * v->gain;
         } else {                                          /* the others: beside them, and into the room as their patch asks */
             uint32_t pt = v->kit ? RES_KITPART : v->part;
-            float g = v->gain, ge = g * part_echo[pt];
-            float gs = g * (v->kit ? v->send * (part_send[pt] < 0.0f ? 1.0f : part_send[pt] * 2.0f) : part_send[pt] < 0.0f ? v->send : part_send[pt]);
-            float pan = v->kit ? KITPAN[8] + part_pan[RES_KITPART] : part_pan[v->part] + part_spread[v->part] * SPREAD[v->note % 7u];
+            float g = v->gain, ge = g * (v->lk & 4u ? v->lecho : part_echo[pt]);
+            float gs = g * (v->lk & 2u ? v->lsend : v->kit ? v->send * (part_send[pt] < 0.0f ? 1.0f : part_send[pt] * 2.0f) : part_send[pt] < 0.0f ? v->send : part_send[pt]);
+            float pan = v->kit ? KITPAN[8] + (v->lk & 1u ? v->lpan : part_pan[RES_KITPART]) : (v->lk & 1u ? v->lpan : part_pan[v->part]) + part_spread[v->part] * SPREAD[v->note % 7u];
             float gl = g * fm_clampf(1.0f - pan, 0.0f, 1.0f), gr = g * fm_clampf(1.0f + pan, 0.0f, 1.0f);
             float *const ol = col[pt].clean ? bus->x : bus->b, *const orr = col[pt].clean ? bus->y : bus->d;
             for (s = 0; s < n; s++) {

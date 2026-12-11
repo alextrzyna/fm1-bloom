@@ -1,0 +1,54 @@
+# a lock on one step of a track: that step's notes ring with it, the others as they were. tests/locks_check.py
+# compares three recordings of one pattern: locks_sound_a (the locks cleared again), _b (the fifth step locked to a
+# long decay), _c (the fifth step locked into the delay).
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 3
+wait 60
+expect track 4
+# eight steps, a note on the first and the fifth, each held four steps; the track itself sends nothing to the delay
+turn K3 -8
+wait 60
+expect length 8
+tap ENV
+wait 60
+turn K4 1
+wait 60
+expect mix4 0
+tap ENV
+wait 60
+key w0 down 100
+wait 100
+turn K3 12
+wait 60
+key w0 up
+wait 100
+key w4 down 100
+wait 100
+turn K3 12
+wait 60
+tap EDIT
+wait 60
+turn K1 80
+wait 60
+tap ENV
+wait 60
+turn K4 127
+wait 60
+expect lockv10 127
+expect steplocks 2
+tap OCT-
+wait 60
+key w4 up
+wait 100
+expect steps 2
+expect locks 0
+wait 500
+wav locks_a.wav
+tap PLAY
+wait 2050
+tap PLAY
+wait 1500
+wavstop

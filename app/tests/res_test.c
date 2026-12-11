@@ -244,6 +244,40 @@ int main(void)
         CHECK(res_active() == 0, "released: %u", res_active());
         printf("drums, kit and parts ok\n");
     }
+    {   /* a locked note: its own patch and its own place; with no lock, the samples of an unlocked note */
+        static float ref[1 << 16];
+        uint8_t q[RES_PATCH] = {RES_STRING, 20, 60, 50, 0, 0, 0, 0};
+        res_lock_t lk;
+        double e0, e1;
+        int i, same = 1;
+        q[R_LEVEL] = 60;
+        res_init(pool);
+        res_part_patch(0, q);
+        res_part_note_on(0, 57, 100);
+        for (i = 0; i < 65536; i += 256) res_render(ref + i, 256);
+        res_init(pool);
+        res_part_patch(0, q);
+        res_part_note_on_with(0, 57, 100, 0);
+        for (i = 0; i < 65536; i += 256) res_render(buf + i, 256);
+        for (i = 0; i < 65536; i++) same &= buf[i] == ref[i];
+        CHECK(same, "a note with no lock is not the note it was");
+        memcpy(lk.sound, q, RES_PATCH);
+        lk.sound[R_DECAY] = 95;
+        lk.pan = lk.space = lk.echo = -1;
+        res_init(pool);
+        res_part_patch(0, q);
+        res_part_note_on_with(0, 57, 100, &lk);
+        q[R_DECAY] = 0;                                      /* the part's sound changed as it rings: the note keeps its own */
+        res_part_patch(0, q);
+        for (i = 0; i < 65536; i += 256) res_render(buf + i, 256);
+        for (e0 = e1 = 0, i = 40000; i < 60000; i++) { e0 += ref[i] * ref[i]; e1 += buf[i] * buf[i]; }
+        CHECK(e1 > 4 * e0 && e1 > 0, "a note locked to a long decay: %g against %g a second on", e1, e0);
+        CHECK(memcmp(res_part_patch_now(0), q, 8) == 0, "the part's patch read back");
+        res_part_note_on_with(0, 57, 100, &lk);              /* again as it rings: a note of its own, not the first struck again */
+        res_render(buf, 256);
+        CHECK(res_active() == 2, "a locked note again: %u voices", res_active());
+        printf("locked notes ok (%.1f dB longer)\n", 10 * log10(e1 / (e0 > 0 ? e0 : 1e-30)));
+    }
     {   /* the effects */
         static float rp[FX_ROOM], cp[FX_CHO], in[256], l[256], r[256], zero[256];
         static int16_t ep[FX_ECHO];

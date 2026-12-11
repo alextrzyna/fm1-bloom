@@ -39,6 +39,14 @@ enum {
 void res_init(float *pool);                          /* RES_TOTAL floats */
 void res_patch(const uint8_t *patch);                /* RES_PATCH bytes, copied */
 const uint8_t *res_kit_patch(uint32_t slot);         /* drum 0..11 of the kit, as a patch (RES_PATCH bytes) */
+/* A note with a sound and a place of its own (a sequencer step's locks): the whole patch it plays, and its pan,
+ * room and echo as res_part_pan / _send / _echo take them (below 0: the part's). The part's own are not touched. */
+typedef struct {
+    uint8_t sound[RES_PATCH];
+    int16_t pan, space, echo;
+} res_lock_t;
+void res_part_note_on_with(uint32_t part, uint32_t note, uint32_t vel, const res_lock_t *lk);   /* lk 0: res_part_note_on */
+const uint8_t *res_part_patch_now(uint32_t part);    /* the part's patch (RES_PATCH bytes) */
 void res_patch_byte(uint32_t at, uint8_t v);
 void res_sanitize(uint8_t *patch);
 void res_note_on(uint32_t note, uint32_t vel);

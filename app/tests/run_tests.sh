@@ -38,6 +38,10 @@ run locks_save build/host/locks
 mkdir -p build/host/locks05
 gunzip -c tests/saved-by-0.5.flash.gz > build/host/locks05/saved-by-0.5.flash
 run locks_load05 build/host/locks05
+run locks_sound_a build/host/locks
+run locks_sound_b build/host/locks
+run locks_sound_c build/host/locks
+python3 tests/locks_check.py build/host/locks
 run leave build/host/leave
 "$PY" tests/leave_check.py build/host/leave/leave.png
 run follow build/host/follow
