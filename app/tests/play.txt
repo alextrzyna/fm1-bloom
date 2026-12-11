@@ -1,0 +1,153 @@
+# BLOOM in the host simulator: pitch bend, the sustain pedal, the arpeggiator (tests/play_check.py reads the recordings)
+wait 3200
+midi C0 18
+wait 300
+wav bend_string.wav
+midi 90 45 64
+wait 700
+midi E0 7F 7F
+wait 900
+wavstop
+midi 80 45 00
+midi E0 00 40
+wait 1500
+midi C0 21
+wait 300
+wav bend_bowl.wav
+midi 90 45 64
+wait 700
+midi E0 7F 7F
+wait 900
+wavstop
+midi 80 45 00
+midi E0 00 40
+wait 1500
+midi C0 0C
+wait 300
+wav bend_gong.wav
+midi 90 45 64
+wait 700
+midi E0 7F 7F
+wait 900
+wavstop
+midi 80 45 00
+midi E0 00 40
+wait 1500
+midi C0 18
+wait 300
+wav sus_off.wav
+midi 90 45 64
+wait 200
+midi 80 45 00
+wait 1200
+wavstop
+wait 800
+midi B0 40 7F
+wav sus_on.wav
+midi 90 45 64
+wait 200
+midi 80 45 00
+wait 1200
+wavstop
+midi B0 40 00
+wait 700
+wav sus_up.wav
+wait 400
+wavstop
+expect arp 0
+tap ARP
+wait 50
+expect arp 1
+key 0 down
+key 4 down
+key 7 down
+wav arp.wav
+wait 2000
+wavstop
+key 0 up
+key 4 up
+key 7 up
+wait 4000
+expect voices 0
+tap ARP
+wait 50
+expect arp 0
+wait 800
+tap EDIT
+tap EDIT
+tap EDIT
+tap EDIT
+wait 100
+expect page 4
+tap ARP
+turn K2 -20
+turn K3 -1
+turn K4 1
+wait 200
+expect arp 1
+shot arp.png
+tap ARP
+wait 100
+# ducking: a held note on part 2 under the kit's kick (the kit turned down, so only the note is heard)
+midi C1 05
+midi B9 07 00
+midi B1 55 6E
+midi B1 56 50
+wait 200
+midi 91 3C 64
+wait 1500
+wav duck.wav
+wait 400
+midi 99 24 7F
+wait 1400
+wavstop
+midi 81 3C 00
+midi B1 79 00
+midi B9 07 64
+midi B1 56 22
+wait 500
+# drive: a low bass note on part 2 (a soft one: UPRIGHT), plain and then driven
+midi C1 33
+midi B1 55 00
+wait 200
+midi B1 4D 00
+wait 60
+wav drive0.wav
+midi 91 1C 6C
+wait 700
+midi 81 1C 00
+wait 300
+wavstop
+wait 300
+midi B1 4D 64
+wait 60
+wav drive1.wav
+midi 91 1C 6C
+wait 700
+midi 81 1C 00
+wait 300
+wavstop
+wait 300
+midi B1 79 00
+wait 300
+# a long drum is a bass: 808 BASS on part 2 stops when its key is let go, and rings on under the pedal
+midi C1 31
+midi B1 55 00
+wait 200
+wav bassoff.wav
+midi 91 1C 68
+wait 200
+midi 81 1C 00
+wait 600
+wavstop
+wait 300
+midi B1 40 7F
+wav bassped.wav
+midi 91 1C 68
+wait 200
+midi 81 1C 00
+wait 600
+wavstop
+midi B1 40 00
+midi B1 79 00
+wait 400

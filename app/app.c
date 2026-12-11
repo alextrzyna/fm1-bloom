@@ -91,6 +91,123 @@ static void tape_midi(uint32_t deck, uint32_t st, uint32_t d1, uint32_t d2)   /*
     }
 }
 
+/* ----------------------------------------------------------- the arpeggiator ---
+ * The keys held (the panel's and MIDI channel 1's), played one at a time. Its settings are the main loop's to write
+ * (a byte each); everything else is the audio side's. A step starts at a block's edge: within 6 ms of its time. */
+enum { ARP_OFF, ARP_UP, ARP_DOWN, ARP_UPDOWN, ARP_RANDOM, ARP_MODES };
+static volatile uint8_t arp_mode, arp_bpm = 120, arp_div = 3, arp_oct = 1, arp_len = 60;   /* (arp_len: a note's length, % of a step: MIDI's) */
+#define ARP_MAX 12u
+static uint8_t arp_n, arp_note[ARP_MAX], arp_vel[ARP_MAX], arp_sound = 255;
+static uint32_t arp_step, arp_rng = 2463534242u;
+static float arp_t, arp_gate;
+
+static void play_on(uint32_t note, uint32_t vel)
+{
+    if (panel_tape)                                      /* the keys from F: the reel's slices (the octave: the next sixteen) */
+        tape_note_on(2u, note, vel);
+    else
+        res_note_on(note, vel);
+    vis_note = (uint8_t)note;
+}
+
+static void play_off(uint32_t note)
+{
+    tape_note_off(2u, note);
+    res_note_off(note);
+}
+
+static void key_on(uint32_t note, uint32_t vel)
+{
+    uint32_t i, k;
+    if (!arp_mode) {
+        play_on(note, vel);
+        return;
+    }
+    for (i = 0; i < arp_n; i++)
+        if (arp_note[i] == note)
+            return;
+    if (arp_n >= ARP_MAX)
+        return;
+    for (i = 0; i < arp_n && arp_note[i] < note; i++)    /* kept in order, low to high */
+        ;
+    for (k = arp_n; k > i; k--) {
+        arp_note[k] = arp_note[k - 1u];
+        arp_vel[k] = arp_vel[k - 1u];
+    }
+    arp_note[i] = (uint8_t)note;
+    arp_vel[i] = (uint8_t)vel;
+    if (arp_n++ == 0u) {                                 /* the first key: it starts now */
+        arp_step = 0u;
+        arp_t = 0.0f;
+    }
+}
+
+static void key_off(uint32_t note)
+{
+    uint32_t i, k;
+    for (i = 0; i < arp_n; i++)
+        if (arp_note[i] == note) {
+            for (k = i; k + 1u < arp_n; k++) {
+                arp_note[k] = arp_note[k + 1u];
+                arp_vel[k] = arp_vel[k + 1u];
+            }
+            arp_n--;
+            return;
+        }
+    play_off(note);                                      /* (a key played before the arpeggiator was turned on) */
+}
+
+static void arp_stop(void)
+{
+    if (arp_sound != 255u)
+        play_off(arp_sound);
+    arp_sound = 255u;
+}
+
+static void arp_run(uint32_t n)
+{
+    static const float BEATS[6] = {1.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f};   /* 1/4 1/8 1/8T 1/16 1/16T 1/32 */
+    uint32_t mode = arp_mode, total, k;
+    float len;
+    if (!mode || !arp_n) {
+        arp_stop();
+        if (!mode)
+            arp_n = 0;
+        return;
+    }
+    len = 44117.6f * 60.0f / (float)(arp_bpm < 40u ? 40u : arp_bpm) * BEATS[arp_div % 6u];
+    if (arp_sound != 255u && arp_len < 100u && (arp_gate -= (float)n) <= 0.0f)
+        arp_stop();
+    if ((arp_t -= (float)n) > 0.0f)
+        return;
+    arp_t = arp_t + len < 0.0f ? len : arp_t + len;
+    arp_stop();
+    total = (uint32_t)arp_n * (arp_oct < 1u ? 1u : arp_oct > 3u ? 3u : arp_oct);
+    if (mode == ARP_UP)
+        k = arp_step % total;
+    else if (mode == ARP_DOWN)
+        k = total - 1u - arp_step % total;
+    else if (mode == ARP_UPDOWN) {
+        uint32_t per = total > 1u ? 2u * total - 2u : 1u, q = arp_step % per;
+        k = q < total ? q : per - q;
+    } else {
+        arp_rng ^= arp_rng << 13;
+        arp_rng ^= arp_rng >> 17;
+        arp_rng ^= arp_rng << 5;
+        k = arp_rng % total;
+    }
+    arp_step++;
+    {
+        uint32_t note = (uint32_t)arp_note[k % arp_n] + 12u * (k / arp_n);
+        while (note > 127u)
+            note -= 12u;
+        play_on(note, arp_vel[k % arp_n]);
+        arp_sound = (uint8_t)note;
+        arp_gate = 0.01f * (float)arp_len * len;
+    }
+}
+
+static uint8_t bend_range[RES_PARTS] = {2, 2, 2, 2, 2}, rpn_bend[16];   /* semitones; RPN 0 chosen on the channel */
 static void midi_in(void)                    /* audio interrupt */
 {
     uint32_t pkt;
@@ -103,11 +220,15 @@ static void midi_in(void)                    /* audio interrupt */
             tape_midi(ch - 4u, st, d1, d2);
             continue;
         }
-        if (prt == 0u && panel_tape && (st == 0x90u || st == 0x80u)) {
+        if (prt == 0u && (st == 0x90u || st == 0x80u)) {      /* the panel's part: as its keys (the tape, the arpeggiator) */
             if (st == 0x90u && d2)
-                tape_note_on(2u, d1, d2);
+                key_on(d1, d2);
             else
-                tape_note_off(2u, d1);
+                key_off(d1);
+            continue;
+        }
+        if (st == 0xE0u) {                                    /* pitch bend */
+            res_part_bend(prt, (float)((int32_t)(d2 << 7 | d1) - 8192) * (1.0f / 8192.0f) * (float)bend_range[prt]);
             continue;
         }
         if (st == 0x90u && d2) {
@@ -129,6 +250,25 @@ static void midi_in(void)                    /* audio interrupt */
         } else if (st == 0xB0u) {
             if (d1 == 1u)
                 res_part_pressure(prt, 128u, (float)d2 * (1.0f / 127.0f));
+            else if (d1 >= 80u && d1 <= 84u && prt == 0u) {   /* the arpeggiator: mode, tempo, step, octaves, length */
+                if (d1 == 80u) arp_mode = (uint8_t)(d2 < ARP_MODES ? d2 : ARP_MODES - 1u);
+                else if (d1 == 81u) arp_bpm = (uint8_t)(40u + d2);
+                else if (d1 == 82u) arp_div = (uint8_t)(d2 > 5u ? 5u : d2);
+                else if (d1 == 83u) arp_oct = (uint8_t)(d2 < 1u ? 1u : d2 > 3u ? 3u : d2);
+                else arp_len = (uint8_t)(d2 < 10u ? 10u : d2 > 100u ? 100u : d2);
+            }
+            else if (d1 == 85u)                  /* how far the part steps back under the kick */
+                res_part_duck(prt, d2);
+            else if (d1 == 86u)                  /* how long it takes to come back (every part's) */
+                res_duck_time(d2);
+            else if (d1 == 64u)                  /* the sustain pedal */
+                res_part_sustain(prt, d2 >= 64u);
+            else if (d1 == 101u || d1 == 100u)   /* RPN 0: the bend's range, set by data entry (CC 6), in semitones */
+                rpn_bend[ch] = (uint8_t)(d2 == 0u ? rpn_bend[ch] | (d1 == 101u ? 1u : 2u) : 0u);
+            else if (d1 == 6u) {
+                if (rpn_bend[ch] == 3u)
+                    bend_range[prt] = (uint8_t)(d2 > 24u ? 24u : d2);
+            }
             else if (d1 == 7u)
                 res_part_volume(prt, d2);
             else if (d1 == 10u)
@@ -158,10 +298,16 @@ static void midi_in(void)                    /* audio interrupt */
                 res_part_colour(prt, RES_COL_MODE, d2);
             else if (d1 == 76u)
                 res_part_colour(prt, RES_COL_CRUSH, d2);
+            else if (d1 == 77u)                  /* drive: the part through an overdriven amplifier */
+                res_part_colour(prt, RES_COL_DRIVE, d2);
             else if (d1 == 30u)                  /* a part past the tape, not through it */
                 res_part_clean(prt, d2 >= 64u);
-            else if (d1 == 121u)
+            else if (d1 == 121u) {
                 res_part_reset(prt);
+                res_part_bend(prt, 0.0f);
+                res_part_sustain(prt, 0);
+                res_part_duck(prt, prt == 0u ? 0u : 38u);
+            }
             else if (d1 == 29u)                  /* the tape: wow, flutter, drift, hiss on everything */
                 fx_tape(d2);
             else if (d1 == 66u) {                /* the middle pedal: the room held */
@@ -188,22 +334,15 @@ static void half_job(uint32_t arg)           /* the odd voices: on the second co
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t i;
     float gain = (float)master_q12 * (8300000.0f / 4096.0f);
     while (ev_r != ev_w) {
         ev_t e = evq[ev_r];
         ev_r = (ev_r + 1u) % NEV;
-        if (e.type == AEV_ON) {
-            if (panel_tape)                              /* the keys from F: the reel's slices (the octave: the next sixteen) */
-                tape_note_on(2u, e.a, e.b);
-            else
-                res_note_on(e.a, e.b);
-            vis_note = (uint8_t)e.a;
-        }
-        else if (e.type == AEV_OFF) {
-            tape_note_off(2u, e.a);
-            res_note_off(e.a);
-        } else if (e.type == AEV_PATCH) {
+        if (e.type == AEV_ON)
+            key_on(e.a, e.b);
+        else if (e.type == AEV_OFF)
+            key_off(e.a);
+        else if (e.type == AEV_PATCH) {
             res_patch(bank[e.a % NPATCH]);
             fx_from(bank[e.a % NPATCH]);
             panel_tape = bank[e.a % NPATCH][R_MODEL] == RES_TAPE;
@@ -218,9 +357,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         else {
             res_all_off();
             tape_all_off();
+            arp_n = 0;
+            arp_sound = 255u;
         }
     }
     midi_in();
+    arp_run(n > APP_BLOCK ? APP_BLOCK : n);
     if (n > APP_BLOCK)
         n = APP_BLOCK;
     res_begin();
@@ -300,7 +442,7 @@ static struct {
 } ui;
 
 static const char *const MODEL_NAME[RES_MODELS] = {"STRING", "GONG", "BOWL", "DRUM", "KIT", "TAPE"};
-#define NPAGE 4u
+#define NPAGE 5u
 #define NKNOB (NPAGE * 4u)
 static const char *const KNOB_NAME[RES_MODELS][8] = {
     {"DECAY", "BRIGHT", "PLUCK", "TENSION", "BUZZ", "STIFF", "BODY", "CHORUS"},
@@ -310,9 +452,14 @@ static const char *const KNOB_NAME[RES_MODELS][8] = {
     {"-", "-", "-", "-", "-", "-", "-", "CHORUS"},
     {"REEL", "TONE", "SPEED", "REVERSE", "HOLD", "WOW", "-", "-"}};
 static const char *const FX_NAME[8] = {"ECHO", "TIME", "FRACTURE", "REGEN", "ROOM", "SIZE", "LEVEL", "OCTAVE"};
-static const char *const PAGE_NAME[NPAGE] = {"SOUND 1", "SOUND 2", "FRACTURE", "ROOM"};
+static const char *const PAGE_NAME[NPAGE] = {"SOUND 1", "SOUND 2", "FRACTURE", "ROOM", "ARP"};
+#define PAGE_ARP 4u                    /* the arpeggiator's page: the instrument's, not the sound's (not saved) */
+static const char *const ARP_KNOB[4] = {"MODE", "TEMPO", "STEP", "OCTAVES"};
+static const char *const ARP_MODE[ARP_MODES] = {"OFF", "UP", "DOWN", "UP DOWN", "RANDOM"};
+static const char *const ARP_STEP[6] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+static uint8_t arp_last = ARP_UP;
 static const uint8_t KNOB_AT[NKNOB] = {R_DECAY, R_BRIGHT, R_HARD, R_A, R_B, R_C, R_D, R_CHORUS,
-                                       R_ECHO, R_TIME, R_FRACT, R_REGEN, R_SPACE, R_SIZE, R_LEVEL, R_OCT};
+                                       R_ECHO, R_TIME, R_FRACT, R_REGEN, R_SPACE, R_SIZE, R_LEVEL, R_OCT, 0, 0, 0, 0};
 
 static void text_cat(char *d, const char *s)
 {
@@ -422,6 +569,13 @@ static void input(void)
         else if (k == B_EDIT) {
             page = (uint8_t)((page + 1u) % NPAGE);
             ui.redraw = 1;
+        } else if (k == B_ARP) {             /* the arpeggiator on, as it last was, and off */
+            if (arp_mode) {
+                arp_last = arp_mode;
+                arp_mode = ARP_OFF;
+            } else
+                arp_mode = arp_last;
+            app_say("ARP", ARP_MODE[arp_mode]);
         } else if (k == B_REC) {             /* the room holds, until pressed again */
             frozen ^= 1u;
             ev_push(AEV_FREEZE, frozen, 0);
@@ -446,6 +600,19 @@ static void input(void)
     for (k = 0; k < 4u; k++)
         if ((e = plat_enc((int)(EN_K1 + k))) != 0) {
             uint32_t at = KNOB_AT[page * 4u + k];
+            if (page == PAGE_ARP) {
+                if (k == 0u) {
+                    arp_mode = (uint8_t)clamp((int32_t)arp_mode + e, 0, (int32_t)ARP_MODES - 1);
+                    if (arp_mode)
+                        arp_last = arp_mode;
+                } else if (k == 1u)
+                    arp_bpm = (uint8_t)clamp((int32_t)arp_bpm + e, 40, 240);
+                else if (k == 2u)
+                    arp_div = (uint8_t)clamp((int32_t)arp_div + e, 0, 5);
+                else
+                    arp_oct = (uint8_t)clamp((int32_t)arp_oct + e, 1, 3);
+                ui.redraw = 1;
+            }
             if (at)
                     set_byte(at, (uint32_t)clamp((int32_t)bank[cur][at] + e, 0, at == R_OCT ? 4 : 99));
         }
@@ -459,7 +626,7 @@ static void input(void)
     ui.keys = keys;
     ui.btn = btn;
     plat_glow(1);
-    plat_leds(btn | (dirty ? 1u << B_SAVE : 0u) | (frozen ? 1u << B_REC : 0u), keys);
+    plat_leds(btn | (dirty ? 1u << B_SAVE : 0u) | (frozen ? 1u << B_REC : 0u) | (arp_mode ? 1u << B_ARP : 0u), keys);
 }
 
 void app_input_only(void) { input(); }
@@ -752,7 +919,17 @@ static void draw(void)
     for (k = 0; k < 4u; k++) {
         int32_t x = 6 + (int32_t)k * 59;
         uint32_t q = page * 4u + k;
-        const char *kn = q < 8u ? KNOB_NAME[m][q] : FX_NAME[q - 8u];
+        const char *kn;
+        if (page == PAGE_ARP) {                           /* the arpeggiator's four */
+            const uint32_t av[4] = {arp_mode, arp_bpm, arp_div, arp_oct};
+            cv_text(x, 6, &FONT_XS, ARP_KNOB[k], C_GRAY);
+            int_text((int32_t)av[k], t);
+            cv_text(x, 20, k == 0u ? &FONT_XS : &FONT_B, k == 0u ? ARP_MODE[arp_mode % ARP_MODES] : k == 2u ? ARP_STEP[arp_div % 6u] : t, C_WHITE);
+            cv_rect(x, 42, 48, 3, C_LINE);
+            cv_rect(x, 42, k == 0u ? (arp_mode ? 48 : 0) : k == 1u ? ((int32_t)arp_bpm - 40) * 48 / 200 : k == 2u ? (int32_t)arp_div * 48 / 5 : (int32_t)arp_oct * 16, 3, hi);
+            continue;
+        }
+        kn = q < 8u ? KNOB_NAME[m][q] : FX_NAME[q - 8u];
         if (!KNOB_AT[q] || kn[0] == '-')              /* (a kit has no values of its own) */
             continue;
         cv_text(x, 6, &FONT_XS, kn, C_GRAY);
@@ -765,7 +942,7 @@ static void draw(void)
     }
     for (k = 0; k < NPAGE; k++)
         cv_rect(6 + (int32_t)k * 9, 56, 6, 3, k == page ? hi : C_DIM);
-    cv_text(48, 51, &FONT_XS, PAGE_NAME[page], k ? mid : mid);
+    cv_text(58, 51, &FONT_XS, PAGE_NAME[page], mid);
     if (dirty)
         cv_text(128, 51, &FONT_XS, "EDITED", hi);
     int_text((int32_t)voices_now, t);
@@ -838,6 +1015,8 @@ int app_expect(const char *what, int *got)
         *got = bank[cur][R_DECAY];
     else if (!strcmp(what, "dirty"))
         *got = dirty;
+    else if (!strcmp(what, "arp"))
+        *got = arp_mode;
     else
         return 0;
     return 1;

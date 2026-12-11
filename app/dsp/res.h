@@ -51,13 +51,19 @@ void res_part_patch(uint32_t part, const uint8_t *patch);
 void res_part_note_on(uint32_t part, uint32_t note, uint32_t vel);
 void res_part_note_off(uint32_t part, uint32_t note);
 void res_part_pressure(uint32_t part, uint32_t note, float amount);
+void res_part_sustain(uint32_t part, int on);             /* the sustain pedal: notes let go under it ring until it is */
+void res_part_bend(uint32_t part, float semitones);       /* pitch bend, on sounding notes too (not the kit's) */
+/* ducking: the kit's kick pushes the parts down for a moment (a pumping mix). Depth 0..127 a part (38, about 3 dB, is
+ * how parts 2..4 start; the panel's part starts at none); the time to come back is the same for all. */
+void res_part_duck(uint32_t part, uint32_t depth);
+void res_duck_time(uint32_t v);                          /* 0..127: half back every 15 ms .. 340 ms (34: 35 ms, as it starts) */
 void res_part_send(uint32_t prt, int v);                  /* a part's own way into the room, 0..127 (the kit: 64 as its sounds ask); -1 the patch's */
 void res_part_spread(uint32_t prt, uint32_t v);          /* a part's notes set apart across the field by pitch, 0..127 (parts 1..3) */
 void res_part_echo(uint32_t prt, uint32_t v);            /* how much of a part goes into the delay, 0..127 (parts 1..3) */
 /* a part's colour, 0..127 each: a filter and a crusher on every note of the part (the kit's too).
  * CUT: the filter's corner, 60 Hz .. 16 kHz (127 with MODE low: no filter). RES: its resonance. MODE: below 43 low-pass,
  * below 86 band-pass, else high-pass. CRUSH: the sample rate brought down, to a twelfth at 127. */
-enum { RES_COL_CUT, RES_COL_RES, RES_COL_MODE, RES_COL_CRUSH, RES_COL_N };
+enum { RES_COL_CUT, RES_COL_RES, RES_COL_MODE, RES_COL_CRUSH, RES_COL_DRIVE, RES_COL_N };   /* (drive: an overdriven amplifier, before the filter) */
 void res_part_colour(uint32_t part, uint32_t what, uint32_t v);
 void res_part_clean(uint32_t part, int on);              /* the part's dry sound past the tape (dsp/fx.h fx_tape), not through it (parts 1.. and the kit) */
 void res_part_reset(uint32_t part);                      /* colour and clean as they start */

@@ -8,3 +8,6 @@ build/host/res_test
 PY=python3; [ -x ../base/.venv/bin/python ] && PY=../base/.venv/bin/python
 "$PY" ../base/tools/build.py . --host >/dev/null 2>&1
 build/host/bloom_host tests/basic.txt build/host | tail -1
+mkdir -p build/host/play
+build/host/bloom_host tests/play.txt build/host/play | tail -1
+python3 tests/play_check.py build/host/play

@@ -41,6 +41,7 @@ typedef struct {
     const float *xin;              /* the body: what the strings give it */
     const uint8_t *pp;             /* its patch: the part's, or the kit's */
     uint8_t part, kit;
+    uint8_t sus;                   /* held by the pedal after its key */
     float gain, send;
     float cs[4];                   /* the part's colour: the filter's two states, the crusher's phase and held sample */
 } voice_t;
@@ -51,13 +52,17 @@ static uint8_t part[RES_PARTS][RES_PATCH];
 /* the drums: a membrane's two modes whose pitch falls as it is struck, and noise through a filter */
 typedef struct {
     uint8_t active, slot, bus, flam;
+    uint8_t note, held;            /* a part's drum: its key, and whether it is down (1) or let go under the pedal (2) */
     float ph, ph2, f, ov, ratio, bend, ea, da, ep, dp, en, dn, nlp, nl1, nl2, nc, ncl, namt, tamt, amp, send, click, clp, pl, pr;
     uint32_t rng, t;
 } drum_t;
 #define NDRUM 10u
 static drum_t drum[NDRUM];
 static uint32_t drum_next;
-static float duck;                 /* 1 as the kit's kick lands, gone in a tenth of a second: the bass under it steps back */
+static float duck;                 /* 1 as the kit's kick lands, then falling away: the parts under it step back */
+/* how far each part steps back under the kick (0 not at all .. 1 to nothing), and how fast it comes back (the fall's
+ * factor a sample). A part's gain goes from duck_g0 to duck_g1 across a block: no step to click on a held note. */
+static float part_duck[RES_PARTS], duck_fall, duck_g0[RES_PARTS], duck_g1[RES_PARTS];
 
 /* the kit: twelve sounds, one a pitch class (C kick, C# rim, D snare, D# clap, E tight snare, F low tom, F# closed
  * hat, G mid tom, G# crash (a gong), A high tom, A# open hat, B ride): model .. D, the room, -, the note.
@@ -84,11 +89,19 @@ static uint32_t age_now;
 static uint8_t retune;             /* the patch changed: sounding voices take the new values at the next render */
 static float dc_x[7], dc_y[7];
 typedef struct {
-    float a1, a2, a3, k, inc;
+    float a1, a2, a3, k, inc, pre, post, bias, off;
     uint8_t mode, on, clean, cc[RES_COL_N];
 } colour_t;
 static colour_t col[RES_PARTS];
 static uint8_t col_any;            /* some part has a colour or is clean: the drums are then made part by part */
+
+static float drive_shape(float x)                        /* tanh, near enough (to 2% up to 3, flat beyond) */
+{
+    float x2;
+    x = x > 3.0f ? 3.0f : x < -3.0f ? -3.0f : x;
+    x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
 
 static void colour_set(uint32_t p)
 {
@@ -101,7 +114,15 @@ static void colour_set(uint32_t p)
     c->a3 = g * c->a2;
     c->mode = c->cc[RES_COL_MODE] < 43u ? 0u : c->cc[RES_COL_MODE] < 86u ? 1u : 2u;
     c->inc = 1.0f / (1.0f + (float)c->cc[RES_COL_CRUSH] * (11.0f / 127.0f));
-    c->on = (uint8_t)(((c->mode != 0u || c->cc[RES_COL_CUT] < 127u) ? 1u : 0u) | (c->cc[RES_COL_CRUSH] ? 2u : 0u));
+    {   /* the drive: up to 30 dB into a soft clipper, a little off centre (so there are even harmonics too: a growl,
+         * not a buzz), and turned down after by most of what it gained */
+        const float d = (float)c->cc[RES_COL_DRIVE] * (1.0f / 127.0f);
+        c->pre = fm_exp2f(d * 5.0f);
+        c->bias = 0.35f * d;
+        c->off = drive_shape(c->bias);
+        c->post = fm_exp2f(-d * 1.9f);                    /* (about as loud at any setting, measured on the basses) */
+    }
+    c->on = (uint8_t)(((c->mode != 0u || c->cc[RES_COL_CUT] < 127u) ? 1u : 0u) | (c->cc[RES_COL_CRUSH] ? 2u : 0u) | (c->cc[RES_COL_DRIVE] ? 4u : 0u));
     col_any = 0;
     for (k = 0; k < RES_PARTS; k++)
         col_any |= col[k].on | col[k].clean;
@@ -110,6 +131,11 @@ static void colour_set(uint32_t p)
 static void colour_run(const colour_t *c, float *s, float *x, uint32_t n)   /* s: four floats of state */
 {
     uint32_t i;
+    if (c->on & 4u) {                                     /* the drive */
+        const float pre = c->pre, post = c->post, bias = c->bias, off = c->off;
+        for (i = 0; i < n; i++)
+            x[i] = (drive_shape(x[i] * pre + bias) - off) * post;
+    }
     if (c->on & 2u) {                                     /* the crusher: a sample held until the slower clock ticks */
         float ph = s[2], held = s[3];
         const float inc = c->inc;
@@ -139,6 +165,9 @@ static void colour_run(const colour_t *c, float *s, float *x, uint32_t n)   /* s
     }
 }
 static float part_vol[RES_PARTS];   /* MIDI volume: 1 at 100 */
+static float part_bend[RES_PARTS];  /* pitch bend, semitones */
+static uint8_t part_sus[RES_PARTS]; /* the sustain pedal */
+static float part_bendf[RES_PARTS]; /* the bend as a ratio, for the drums of a part (an 808's glide) */
 static float part_pan[RES_PARTS];   /* MIDI pan: -1 left .. 1 right */
 static float part_send[RES_PARTS];  /* into the room: below 0, as the patch asks */
 static float part_echo[RES_PARTS];  /* into the delay */
@@ -196,10 +225,14 @@ static float at2(float y, float x)                       /* atan2 for y >= 0 (a 
     return s * (inv > 0.0f ? 0.5f * FM_PI - r : r);
 }
 
+/* The gong's mode search (below) depends on SIZE alone and cost a seventh of a block: eight gongs struck at once, each
+ * searching, overran. It is done once for a SIZE and kept. */
+static float gbest[100];
+
 static void voice_tune(voice_t *v)                       /* the patch's values for this voice's note */
 {
     uint32_t i;
-    float f = 440.0f * fm_exp2f(((float)v->note - 69.0f) * (1.0f / 12.0f));
+    float f = 440.0f * fm_exp2f(((float)v->note + (v->kit ? 0.0f : part_bend[v->part]) - 69.0f) * (1.0f / 12.0f));
     float b = (float)v->pp[R_BRIGHT] * (1.0f / 99.0f), t = t60(v->pp);
     float pa = (float)v->pp[R_A] * (1.0f / 99.0f), pb = (float)v->pp[R_B] * (1.0f / 99.0f);
     float pc = (float)v->pp[R_C] * (1.0f / 99.0f), pd = (float)v->pp[R_D] * (1.0f / 99.0f);
@@ -238,7 +271,7 @@ static void voice_tune(voice_t *v)                       /* the patch's values f
          * Found here for loops of length ratio[], then the lengths are scaled to put it on the note. */
         lo = FM_PI * 1.0005f;
         hi = FM_PI / ratio[1] * 0.9995f;
-        for (i = 0; i < 24u; i++) {
+        for (i = 0; i < 24u && gbest[v->pp[R_C] % 100u] == 0.0f; i++) {   /* (the search depends on SIZE alone: done once, gbest) */
             float th = 0.5f * (lo + hi);
             if (fm_tanf(th * 0.5f) + fm_tanf(th * ratio[1] * 0.5f) + fm_tanf(th * ratio[2] * 0.5f) < 0.0f)
                 lo = th;
@@ -251,7 +284,7 @@ static void voice_tune(voice_t *v)                       /* the patch's values f
              * the strong modes are then the note's own 3rd, 4th, 6th, 9th and 12th harmonics, near enough, and a gong
              * asked for D sounds D. The loops' filters are allowed for at that mode's frequency, not at none. */
             float th0 = 0.5f * (lo + hi), want = 3.05f * th0, best = want, bd = 1e9f, prev = 0.0f, pth = 0.0f, w4, cw, sw, dlp, dap, a1 = 1.0f - g;
-            for (i = 0; i <= 96u; i++) {
+            for (i = 0; i <= 96u && gbest[v->pp[R_C] % 100u] == 0.0f; i++) {
                 float th = th0 * (2.4f + 1.4f * (float)i * (1.0f / 96.0f));
                 float F = tanw(th * 0.5f) + tanw(th * ratio[1] * 0.5f) + tanw(th * ratio[2] * 0.5f);
                 if (i && prev < 0.0f && F >= 0.0f && F - prev < 40.0f) {      /* (a pole falls through zero the other way) */
@@ -272,6 +305,9 @@ static void voice_tune(voice_t *v)                       /* the patch's values f
                 prev = F;
                 pth = th;
             }
+            if (gbest[v->pp[R_C] % 100u] != 0.0f)
+                best = gbest[v->pp[R_C] % 100u];
+            gbest[v->pp[R_C] % 100u] = best;
             len = best * FS / (FM_TWO_PI * 4.0f * f);
             while (len > (float)(GM - 8u))                /* below the lowest the memory holds: an octave up */
                 len *= 0.5f;
@@ -349,6 +385,7 @@ static void voice_start(voice_t *v, const uint8_t *pp, uint32_t prt, uint32_t ki
     v->model = pp[R_MODEL];
     v->note = (uint8_t)note;
     v->active = 1;
+    v->sus = 0;
     v->w = 0u;
     v->xin = 0;
     v->lp = v->apx = v->apy = v->e = v->last = v->env = v->sdc = 0.0f;
@@ -386,6 +423,16 @@ static void voice_strike(voice_t *v, uint32_t vel)       /* the pluck or the str
          * way, gives every note another tone). Narrower when hard; a trace of noise for the finger */
         v->ex_w = 3u + (uint32_t)(int32_t)((1.0f - hard * (0.3f + 0.7f * a)) * 34.0f);
         v->ex_pos = (uint32_t)(int32_t)(v->D * 0.19f) + 2u;
+        /* A pulse of one width for every string gave a low E its first twenty-five harmonics alike and nothing to
+         * speak of in the fundamental: every bass was all twang, 6% of it below 100 Hz. A finger is not narrower on
+         * a longer string: below about 105 Hz the pulse widens with the string, up to nine tenths of the way to its
+         * echo from the bridge. A PICK is as narrow on any string: plucked as hard as can be the pulse hardly widens,
+         * and a picked bass keeps its harmonics up to 2 kHz (its growl) with the low end under them. */
+        if (v->D > 420.0f) {
+            uint32_t w = v->ex_w + (uint32_t)(int32_t)((0.34f - 0.33f * hard * a) * (v->D - 420.0f));
+            uint32_t top = (uint32_t)(int32_t)(0.9f * (float)v->ex_pos);
+            v->ex_w = w < top ? w : top;
+        }
         v->ex_len = v->ex_n = v->ex_w + v->ex_pos + 1u;
         v->ex_g = 0.5f;
         v->ex_amp = 1.5f * v->amp;
@@ -410,10 +457,16 @@ void res_init(float *pool)
     }
     drum_next = 0u;
     duck = 0.0f;
+    duck_fall = 1.0f / (FS * 0.035f);                    /* (half every 35 ms) */
     {
         uint32_t k;
         for (k = 0; k < RES_PARTS; k++) {
             part_vol[k] = 1.0f;
+            part_bend[k] = 0.0f;
+            part_bendf[k] = 1.0f;
+            part_duck[k] = k == 0u || k == RES_KITPART ? 0.0f : 0.3f;
+            duck_g0[k] = duck_g1[k] = 1.0f;
+            part_sus[k] = 0;
             part_pan[k] = 0.0f;
             part_send[k] = -1.0f;
             part_echo[k] = 0.0f;
@@ -792,8 +845,16 @@ static void drum_start(const uint8_t *p, uint32_t slot, uint32_t note, uint32_t 
     d->click = hard * hard * 0.6f * (1.0f - pb);         /* the beater: two milliseconds of noise on a drum that has a tone */
     d->flam = slot == 3u ? 3u : 0u;                       /* the clap: four hands, not quite together */
     d->t = 0u;
+    d->note = (uint8_t)note;
+    d->held = slot >= 12u ? 1u : 0u;
     if (slot == 0u)
-        duck = 1.0f;                                      /* the kick: the other parts give way for a moment */
+        {   /* the kick: the other parts give way for a moment, by as much as it is hit (as a compressor keyed by the kick
+         * would: a soft kick moves them little) */
+            float k = (float)vel * (1.0f / 127.0f);
+            k *= k;
+            if (k > duck)
+                duck = k;
+        }
 }
 
 static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, uint32_t half, uint32_t sel)
@@ -803,8 +864,8 @@ static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, ui
     for (k = half & 1u; k < NDRUM; k += 2u) {
         drum_t *d = &drum[k];
         float ph = d->ph, ph2 = d->ph2, ea = d->ea, ep = d->ep, en = d->en, nlp = d->nlp, nl1 = d->nl1, nl2 = d->nl2, clp = d->clp;
-        const float dk = d->slot >= 12u ? 1.0f - 0.45f * duck : 1.0f, amp = d->amp * dk;
-        const float f0 = d->f * (1.0f / FS), bend = d->bend, ratio = d->ratio, ov = d->ov * d->tamt, tamt = d->tamt, namt = d->namt * 1.6f;
+        const float dk = d->slot >= 12u ? 1.0f - fm_minf(1.0f, 1.5f * part_duck[d->slot - 12u]) * duck : 1.0f, amp = d->amp * dk;
+        const float f0 = d->f * (1.0f / FS) * (d->slot >= 12u ? part_bendf[d->slot - 12u] : 1.0f), bend = d->bend, ratio = d->ratio, ov = d->ov * d->tamt, tamt = d->tamt, namt = d->namt * 1.6f;
         const float nc = d->nc, ncl = d->ncl, da = d->da, dp = d->dp, dn = d->dn, click = d->click * 1.6f * (1.0f / 160.0f);
         const float pl = d->pl * amp, pr = d->pr * amp, sd = d->send * amp;
         const int tone = tamt * ea > 5e-5f, tone2 = tone && ov > 1e-4f;
@@ -921,14 +982,77 @@ void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
     voice_start(&voice[pick], pp, prt, kit, note, vel);
 }
 
+/* A long drum played from the keys is a bass (808 BASS rings three seconds): let ring, a line of them is one boom.
+ * So a drum whose DECAY is past 70 is damped when its key is let go (gone in 40 ms); a shorter one, a drum, rings out. */
+static void drum_release(drum_t *d, uint32_t prt)
+{
+    d->held = 0;
+    if (part[prt][R_DECAY] > 70u) {
+        const float rel = fm_exp2f(-9.966f / (FS * 0.04f));
+        if (d->da > rel)
+            d->da = rel;
+    }
+}
+
 void res_part_note_off(uint32_t prt, uint32_t note)
 {
     uint32_t i;
+    if (prt < RES_PARTS)
+        for (i = 0; i < NDRUM; i++)
+            if (drum[i].active && drum[i].held == 1u && drum[i].slot == 12u + prt && drum[i].note == (note & 127u)) {
+                if (part_sus[prt])
+                    drum[i].held = 2u;
+                else
+                    drum_release(&drum[i], prt);
+            }
     for (i = 0; i < RES_NV; i++)
         if (voice[i].active && voice[i].down && !voice[i].kit && voice[i].part == prt && voice[i].note == (note & 127u)) {
+            if (prt < RES_PARTS && part_sus[prt]) {       /* the pedal holds it */
+                voice[i].sus = 1;
+                continue;
+            }
             voice[i].down = 0;
             voice_tune(&voice[i]);                        /* the string's damper, the bow lifted */
         }
+}
+
+void res_part_sustain(uint32_t prt, int on)              /* the sustain pedal: notes let go under it ring until it is */
+{
+    uint32_t i;
+    if (prt >= RES_PARTS)
+        return;
+    part_sus[prt] = (uint8_t)(on != 0);
+    if (on)
+        return;
+    for (i = 0; i < RES_NV; i++)
+        if (voice[i].active && voice[i].sus && voice[i].part == prt) {
+            voice[i].sus = 0;
+            voice[i].down = 0;
+            voice_tune(&voice[i]);
+        }
+    for (i = 0; i < NDRUM; i++)
+        if (drum[i].active && drum[i].held == 2u && drum[i].slot == 12u + prt)
+            drum_release(&drum[i], prt);
+}
+
+void res_part_bend(uint32_t prt, float semitones)        /* pitch bend: heard from the next block, on sounding notes too */
+{
+    if (prt >= RES_PARTS || prt == RES_KITPART)
+        return;
+    part_bend[prt] = fm_clampf(semitones, -24.0f, 24.0f);
+    part_bendf[prt] = fm_exp2f(part_bend[prt] * (1.0f / 12.0f));
+    retune = 1;
+}
+
+void res_part_duck(uint32_t prt, uint32_t v)             /* how far a part steps back under the kit's kick, 0..127 */
+{
+    if (prt < RES_PARTS && prt != RES_KITPART)
+        part_duck[prt] = (float)(v > 127u ? 127u : v) * (1.0f / 127.0f);
+}
+
+void res_duck_time(uint32_t v)                           /* how long it takes to come back, 0..127: half every 15 ms .. 340 ms */
+{
+    duck_fall = 1.0f / (FS * 0.015f * fm_exp2f((float)(v > 127u ? 127u : v) * (4.5f / 127.0f)));
 }
 
 void res_part_pressure(uint32_t prt, uint32_t note, float amount)
@@ -1033,7 +1157,7 @@ void res_part_reset(uint32_t prt)
 {
     if (prt < RES_PARTS) {
         col[prt].cc[RES_COL_CUT] = 127;
-        col[prt].cc[RES_COL_RES] = col[prt].cc[RES_COL_MODE] = col[prt].cc[RES_COL_CRUSH] = 0;
+        col[prt].cc[RES_COL_RES] = col[prt].cc[RES_COL_MODE] = col[prt].cc[RES_COL_CRUSH] = col[prt].cc[RES_COL_DRIVE] = 0;
         col[prt].clean = 0;
         colour_set(prt);
     }
@@ -1070,6 +1194,10 @@ void res_patch_byte(uint32_t at, uint8_t v)
 void res_begin(void)                                     /* before the halves: the patch's changes, on one core */
 {
     uint32_t i;
+    for (i = 0; i < RES_PARTS; i++) {                    /* each part's gain under the kick, from where it was to where it is */
+        duck_g0[i] = duck_g1[i];
+        duck_g1[i] = 1.0f - part_duck[i] * duck;
+    }
     if (!retune)
         return;
     for (i = 0; i < RES_NV; i++)
@@ -1099,12 +1227,17 @@ void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half)   /* the voices 
              : v->model == RES_GONG ? gong_render(v, t, n) : bowl_render(v, t, n);
         if (col[v->kit ? RES_KITPART : v->part].on)
             colour_run(&col[v->kit ? RES_KITPART : v->part], v->cs, t, n);
+        if (!v->kit && (duck_g0[v->part] < 1.0f || duck_g1[v->part] < 1.0f)) {   /* under the kick */
+            const float g0 = duck_g0[v->part], dg = (duck_g1[v->part] - g0) / (float)n;
+            for (s = 0; s < n; s++)
+                t[s] *= g0 + dg * (float)s;
+        }
         if (v->part == 0u && !v->kit) {                   /* the panel's part: through every effect */
             for (s = 0; s < n; s++)
                 bus->a[s] += t[s] * v->gain;
         } else {                                          /* the others: beside them, and into the room as their patch asks */
             uint32_t pt = v->kit ? RES_KITPART : v->part;
-            float g = v->gain * (v->kit ? 1.0f : 1.0f - 0.3f * duck), ge = g * part_echo[pt];
+            float g = v->gain, ge = g * part_echo[pt];
             float gs = g * (v->kit ? v->send * (part_send[pt] < 0.0f ? 1.0f : part_send[pt] * 2.0f) : part_send[pt] < 0.0f ? v->send : part_send[pt]);
             float pan = v->kit ? KITPAN[8] + part_pan[RES_KITPART] : part_pan[v->part] + part_spread[v->part] * SPREAD[v->note % 7u];
             float gl = g * fm_clampf(1.0f - pan, 0.0f, 1.0f), gr = g * fm_clampf(1.0f + pan, 0.0f, 1.0f);
@@ -1141,9 +1274,21 @@ void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half)   /* the voices 
             for (s = 0; s < n; s++)
                 tb[s] = tr[s] = tc[s] = 0.0f;
             drums_render(tb, tb, tr, tc, n, half, p);     /* (the panel's part has only the one bus) */
-            if (c->on)
-                for (q = 0; q < 3u; q++)
-                    colour_run(c, dst[half & 1u][p][q], dt[half & 1u][q], n);
+            if (c->on) {
+                /* a drum is made at its part's level, a string before it: the drive must not change with the level,
+                 * so the level is taken off around it */
+                const float pv = part_vol[p], up = (c->on & 4u) && pv > 1e-4f ? 1.0f / pv : 1.0f, down = up != 1.0f ? pv : 1.0f;
+                for (q = 0; q < 3u; q++) {
+                    float *b = dt[half & 1u][q];
+                    if (up != 1.0f)
+                        for (s = 0; s < n; s++)
+                            b[s] *= up;
+                    colour_run(c, dst[half & 1u][p][q], b, n);
+                    if (up != 1.0f)
+                        for (s = 0; s < n; s++)
+                            b[s] *= down;
+                }
+            }
             if (p == 0u)
                 ol = bus->a;
             for (s = 0; s < n; s++) {
@@ -1196,7 +1341,7 @@ void res_finish(res_bus_t *bus, const res_bus_t *other, uint32_t n)   /* the hal
         for (s = 0; s < n; s++)
             bus->a[s] += body_out[s] * level_gain(patch[R_LEVEL]);
     }
-    duck *= fm_exp2f(-(float)n * (1.0f / (FS * 0.035f)));   /* (half every 35 ms) */
+    duck *= fm_exp2f(-(float)n * duck_fall);
     dc_block(bus->a, n, 0u);
     dc_block(bus->b, n, 1u);
     dc_block(bus->c, n, 2u);

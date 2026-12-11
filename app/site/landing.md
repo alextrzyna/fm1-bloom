@@ -10,6 +10,9 @@ and the wobble of an old tape machine. There is no FM in it.
 [Listen to the demo](img/bloom-demo.mp3): two minutes of music from one MIDI stream, every sound made by BLOOM in
 a single pass, with no overdubs. Or [watch it on YouTube](https://www.youtube.com/watch?v=eA-KV1zMHdk), with BLOOM's screen moving to the music.
 
+[A second track](img/bloom-demo-2.mp3) shows what version 0.2 added: pitch bend on the lead, the FM-1's own
+arpeggiator, a driven bass, a pad that pumps under the kick, and the sustain pedal.
+
 This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.
 
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.

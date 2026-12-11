@@ -26,6 +26,7 @@ At power-on the name is written in sand and shaken into the first sound's figure
 | EDIT | Next page |
 | Knobs 1 to 4 | Change the four values on the screen |
 | OCT− / OCT+ | Octave down and up (−3 to +2). Sounding notes stop |
+| ARP | The arpeggiator on and off. The button stays lit while it is on |
 | REC | Freeze the room: what is in it rings on without end. Press again to let it go. The button stays lit |
 | SAVE | Save all 80 sounds to the FM-1. It lights while there are unsaved changes |
 | MASTER | Volume |
@@ -35,7 +36,8 @@ Changes to a sound stay until you switch the FM-1 off. Press SAVE to keep them.
 
 ## Pages and knobs
 
-Every sound has four pages. The first two are the model's own; the last two are the same for every sound.
+Every sound has four pages. The first two are the model's own; the last two are the same for every sound. A fifth
+page, ARP, belongs to the instrument and not to the sound.
 
 | Model | SOUND 1 | SOUND 2 |
 |---|---|---|
@@ -50,6 +52,14 @@ Every sound has four pages. The first two are the model's own; the last two are 
 |---|---|
 | FRACTURE | ECHO (how much delay), TIME, FRACTURE (how much the repeats break into pitched grains), REGEN (how many repeats) |
 | ROOM | ROOM (how much), SIZE, LEVEL (the sound's volume), OCTAVE (the sound's own octave) |
+| ARP | MODE (OFF, UP, DOWN, UP DOWN, RANDOM), TEMPO (40 to 240), STEP (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), OCTAVES (1 to 3) |
+
+### The arpeggiator
+
+Hold keys and it plays them one at a time, in the order MODE says, over as many octaves as OCTAVES says. It plays the
+panel's sound, from the FM-1's keys and from MIDI channel 1 alike. The ARP button turns it on as it last was. Its
+settings are not saved with the sounds: it starts at UP, 120, 1/16 when the FM-1 is switched on. It keeps its own
+tempo; MIDI clock is not followed.
 
 ### STRING
 
@@ -85,6 +95,8 @@ Struck bars stop when you let the key go unless DECAY is high, as a damper would
 ### DRUM
 
 One drum.
+
+With DECAY past 70 it is a bass: it sounds for as long as its key is held (or the sustain pedal), then stops.
 
 - **OVERTONE, SNAP, FALL:** the head's tone, the click, and how far the pitch falls.
 - **NOISE, COLOUR, N.DECAY:** the noise, how bright it is, and how long it lasts.
@@ -159,6 +171,11 @@ Eight resonator voices are shared between channels 1 to 4.
 | 26 | Room size |
 | 29 | Tape wow, over the whole output |
 | 66 | Freeze the room (64 and above) |
+| 80 | Arpeggiator mode: 0 off, 1 up, 2 down, 3 up and down, 4 random |
+| 81 | Arpeggiator tempo: 40 plus the value, in beats a minute (40 to 167) |
+| 82 | Arpeggiator step: 0 to 5 for 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32 |
+| 83 | Arpeggiator octaves: 1 to 3 |
+| 84 | Arpeggiator note length, 10 to 100 percent of a step (100: each note lasts until the next) |
 
 A program change on channel 1 sets these from the new sound, and the wow to none.
 
@@ -174,8 +191,17 @@ A program change on channel 1 sets these from the new sound, and the wow to none
 | 71 | Filter resonance |
 | 75 | Filter kind: below 43 low-pass, below 86 band-pass, above high-pass |
 | 76 | Crusher |
+| 77 | Drive: the part through an overdriven amplifier, before its filter. Gives a bass growl; about as loud at any setting |
 | 30 | Clean: at 64 and above the part's dry sound goes past the tape wow (not channel 1) |
-| 121 | Reset the filter, the crusher and clean |
+| 64 | Sustain pedal: notes let go under it ring on until it is lifted (not the kit) |
+| 85 | Ducking: how far the part steps back each time the kit's kick plays, 0 to 127 (a pumping mix). A softer kick moves it less. Channels 2 to 4 start at 38, about 3 dB; channel 1 at 0 |
+| 86 | Ducking time, for every part: how fast they come back, 0 (fast) to 127 (slow); starts at 34 |
+| 1 | Bow pressure on every held note of the part (channel pressure and key pressure do the same) |
+| 121 | Reset the filter, the crusher, the drive and clean; the bend to none, the pedal up, the ducking as it starts |
+
+Pitch bend is read on channels 1 to 4, and bends notes that are already sounding. Its range is two semitones up and
+down; RPN 0 (CC 101 = 0, CC 100 = 0, then CC 6 = semitones) sets it for a part, up to 24. A part playing a DRUM sound bends too (a gliding sub bass). The kit and
+the tape decks do not bend.
 
 ### Controllers on the tape decks: channels 5 and 6
 
@@ -195,7 +221,7 @@ A program change on channel 1 sets these from the new sound, and the wow to none
 
 ### Not there yet
 
-Pitch bend, the sustain pedal, aftertouch from outside and MIDI clock are not read.
+MIDI clock is not read: the arpeggiator and the delay do not follow it. The tape decks have no sustain pedal.
 
 ## Playing a whole track
 

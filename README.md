@@ -9,7 +9,7 @@ freeze, and tape wow. There is no FM in it.
 
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Try it in the browser](https://alextrzyna.github.io/fm1-bloom/emu/) · [Demo track](docs/demo/bloom-demo.mp3) · [Video](https://www.youtube.com/watch?v=eA-KV1zMHdk) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
+**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Try it in the browser](https://alextrzyna.github.io/fm1-bloom/emu/) · [Demo track](docs/demo/bloom-demo.mp3) · [Second demo](docs/demo/bloom-demo-2.mp3) · [Video](https://www.youtube.com/watch?v=eA-KV1zMHdk) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
 
 ![BLOOM's screen with four sounds: a bowed gong, a steel string, a glass harp and the tape deck. Each shows sand on a vibrating plate in the sound's own colour.](docs/img/hero.png)
 
@@ -23,6 +23,11 @@ runs the same firmware code on a computer.
 
 [Watch it on YouTube](https://www.youtube.com/watch?v=eA-KV1zMHdk), with BLOOM's screen moving to the music.
 
+[A second track](docs/demo/bloom-demo-2.mp3) (1 minute 45) shows what version 0.2 added: the lead is played with
+pitch bend, the plucked figure is the FM-1's own arpeggiator with its filter moving, the bass is a driven sub
+bass, the pad pumps under the kick, and the sustain pedal makes the wash in the break. It ends with a tape stop
+made of pitch bend. It is one MIDI stream again, recorded from the simulator.
+
 ## What it is
 
 | Model | What it does | Play it |
@@ -30,7 +35,7 @@ runs the same firmware code on a computer.
 | **STRING** | A string that goes sharp when struck hard and settles, with a bridge that buzzes (sitar, tanpura) and a body. Harps, kotos, basses, a clav. | Velocity bends the pitch and brightens the pluck |
 | **GONG** | A plate whose energy moves up into its high modes after the strike, so it blooms. Tam-tams, bell plates, a cathedral. | Hit soft for a tone, hard for the bloom; lean on a key to bow it |
 | **BOWL** | Bowls, bars and glass: a few tuned modes, struck or bowed. Singing bowls, glass harp, vibes, marimba, music box. | Lean on a held key and the bow takes over |
-| **DRUM** | One resonant drum voice with a pitch fall and noise: kicks, snares, 808 bass, zaps. | Velocity |
+| **DRUM** | One resonant drum voice with a pitch fall and noise: kicks, snares, 808 bass, zaps. | Velocity; a long one is a bass that stops with its key |
 | **KIT** | Twelve drums across the octave, one per note. | Any octave: C kick, D snare, F♯ hat, G♯ crash |
 | **TAPE** | Six reels of narration from public-domain films, cut by word. Each key is a word; hold it and the tape runs on. Speed, reverse, tone and wow. | Keys pick the word |
 
@@ -43,8 +48,10 @@ runs the same firmware code on a computer.
 - **Tape wow** over the whole output, for the sound of an old machine.
 - **A screen that shows the sound:** sand on a vibrating plate (Chladni's figures), thrown about while a note
   sounds and settling on the lines as it rings down. Each model has its own colour and pattern.
+- **An arpeggiator** on the ARP button: up, down, up and down or random, over one to three octaves.
+- **Pitch bend and sustain pedal** over MIDI, on every part. Bend moves notes that are already sounding.
 - **Multitimbral over MIDI:** four parts, the kit and two tape decks at once, each with its own level, pan, room
-  and delay sends, filter and crusher. One FM-1 plays a whole arrangement.
+  and delay sends, filter, crusher, drive and ducking under the kick. One FM-1 plays a whole arrangement.
 - **USB audio** both ways, and USB MIDI in and out.
 - **A screen reader** says what is on the screen.
 
@@ -73,9 +80,10 @@ If the FM-1 will not start, hold OCT− while switching it on to reach the updat
 |---|---|
 | PRESET | Choose a sound (1 to 80) |
 | ALGO | Change the sound's model (STRING, GONG, BOWL, DRUM, KIT, TAPE) |
-| SELECT, or EDIT | Turn the page: SOUND 1, SOUND 2, FRACTURE, ROOM |
+| SELECT, or EDIT | Turn the page: SOUND 1, SOUND 2, FRACTURE, ROOM, ARP |
 | Knobs 1 to 4 | The four values named on the screen |
 | OCT− / OCT+ | Octave |
+| ARP | The arpeggiator on and off (its page: mode, tempo, step, octaves) |
 | REC | Freeze the room, and let it go |
 | SAVE | Save all sounds to the FM-1 (it lights while there are unsaved changes) |
 | MASTER | Volume |
@@ -85,8 +93,8 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 
 ## Limits to know about
 
-- No pitch bend, sustain pedal or arpeggiator yet.
-- The per-part filter, crusher and sends are reached over MIDI only; the panel edits one sound.
+- The arpeggiator keeps its own tempo: MIDI clock is not followed.
+- The per-part filter, crusher, drive, ducking and sends are reached over MIDI only; the panel edits one sound.
 - No Bluetooth MIDI in this build.
 - A few sounds are imperfect: THAI GONG rings mostly at its fifth, and BEND STEEL goes sharp on hard high notes.
 - Only tested on one FM-1 so far. Tell me what yours does.
@@ -96,8 +104,8 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 - **Your own voices without rebuilding:** a web page that takes the WAVs you drop on it, cuts and packs them, and
   sends them to the FM-1 over USB. Today, changing the reels means rebuilding the firmware
   ([how](app/samples/SOURCES.md)), and about 27 seconds fit.
-- Pitch bend, sustain pedal and an arpeggiator.
-- The per-part filter, crusher and sends on the panel.
+- MIDI clock, for the arpeggiator and the delay.
+- The per-part filter, crusher, drive, ducking and sends on the panel.
 
 ## Building and testing
 
