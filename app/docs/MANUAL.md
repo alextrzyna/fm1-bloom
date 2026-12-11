@@ -197,6 +197,11 @@ REVERSE, and its mix. A track whose own sound is a kit or a tape can lock its mi
 across its six tracks; the bottom line counts them, and LOCKS FULL says when there is no room for one more. Locks
 are saved with the project.
 
+The demo song uses them, so you can see and hear each kind: in its groove (pattern B) the rim click walks from
+left to right and the bar's last snares go into the room; in the break (pattern E) three notes of the figure are
+played by MUSIC BOX, the voice is thrown into the delay, and the snare roll sweeps across. Hold a step with a dot
+and press EDIT or ENV to see what is locked.
+
 **Recording.** Tap **REC** and the keys are a keyboard again. What you play is written into the pattern on the
 nearest step, with its velocity and how long you held it, and stays as the pattern comes round; play again to add
 to it. If the sequencer is stopped, your first note starts it and becomes step 1. PLAY, or REC again, ends the

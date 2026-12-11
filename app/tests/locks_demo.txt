@@ -1,0 +1,28 @@
+# the built-in demo song shows locks: each pattern has its own (app/demo.inc DEMO_LOCKS), and they play
+master 4096
+wait 2800
+press HOME
+tapkey w4
+release HOME
+wait 800
+tap SEQ
+wait 300
+expect pattern 1
+expect locks 2
+turn SELECT 1
+wait 150
+expect locks 9
+turn SELECT 3
+wait 150
+expect pattern 5
+expect locks 14
+# the break's figure: its ninth step plays the music box (sound 40 on the panel)
+turn ALGO 2
+wait 100
+expect track 3
+key w8 down 100
+wait 200
+expect lockv12 39
+key w8 up
+wait 200
+expect notes 28

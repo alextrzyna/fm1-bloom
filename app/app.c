@@ -1124,8 +1124,14 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
                 }
             t++;
         }
-        for (t = 0; t < sizeof sq; t++)                  /* (the demo has no locks) */
+        for (t = 0; t < sizeof sq; t++)
             ((uint8_t *)&sq)[t] = t < sizeof DEMO_SET ? DEMO_SET[t] : 0u;
+        for (i = 0, t = 0; i < SQ_PATS && t < sizeof DEMO_LOCKS; i++) {   /* its locks: a count, then the records, a pattern */
+            uint32_t n = DEMO_LOCKS[t++], k;
+            for (k = 0; k < n * 3u && k < SQ_LOCKS * 3u && t < sizeof DEMO_LOCKS; k++)
+                sq.locks[i].rec[k / 3u][k % 3u] = DEMO_LOCKS[t++];
+            sq.locks[i].n = (uint8_t)(k / 3u);
+        }
         sq_proj = (uint8_t)p;
         sq_pdirty = sq_sdirty = 0;
         return;
