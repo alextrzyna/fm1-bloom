@@ -945,6 +945,8 @@ static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, ui
 }
 
 /* ------------------------------------------------------------------ notes --- */
+const uint8_t *res_kit_patch(uint32_t slot) { return KIT[slot % 12u]; }
+
 void res_part_note_on(uint32_t prt, uint32_t note, uint32_t vel)
 {
     uint32_t i, pick = 0, best = 0xFFFFFFFFu, load[2] = {0u, 0u}, kit = 0u;

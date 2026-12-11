@@ -144,11 +144,113 @@ typedef struct {
 } sq_pat_t;
 static sq_pat_t sq_pat[SQ_PATS] PLAT_POOL;
 static uint8_t on_part[128] PLAT_POOL;                   /* the part a sounding key's note went to */
+/* Locks: a step's own value of a setting, for the notes that start on it. A pattern has a list of them, three
+ * bytes each: [0] the step (track * 64 + step), its low eight bits; [1] bit 0: its ninth bit, bits 1..4: the
+ * setting (LK_*), bits 5..7: the kit's drum (note % 12; 0 on the other tracks), its low three bits; [2] bit 7:
+ * the drum's fourth bit, bits 0..6: the value. The sequencer reads a list from the audio interrupt while the
+ * panel changes it: lk_set() and lk_del() write so that a record half written is never one it can match. */
+#define SQ_LOCKS 128u
+typedef struct {
+    uint8_t n;
+    uint8_t rec[SQ_LOCKS][3];
+} sq_locks_t;
+enum { LK_PAN = 8, LK_SPACE = 9, LK_ECHO = 10, LK_SOUND = 12 };   /* 0..6: the sound's seven (the tape: tone, speed, reverse) */
 static struct {                                          /* what is saved beside the patterns */
     uint8_t ver, bpm, swing, patch[SQ_TRACKS], level[SQ_TRACKS], len[SQ_PATS][SQ_TRACKS];
     uint8_t song[SQ_SONG], song_mode;                    /* the song (below): added after the first build's 33 bytes */
     uint8_t mix[MX_N][SQ_TRACKS];                        /* each track's place in the mix (MX_*) */
+    sq_locks_t locks[SQ_PATS];                           /* each pattern's locks */
 } sq;
+#define SQ_SET2 (sizeof sq - sizeof sq.locks)            /* the settings without the locks: what 0.5 saved, and the demo's */
+_Static_assert(sizeof sq <= PLAT_STORE_MAX, "the settings are one stored object");
+
+static int lk_find(uint32_t pat, uint32_t trk, uint32_t step, uint32_t lane, uint32_t what)
+{
+    const sq_locks_t *l = &sq.locks[pat % SQ_PATS];
+    const uint32_t idx = (trk % SQ_TRACKS) * SQ_STEPS + step % SQ_STEPS;
+    const uint8_t b0 = (uint8_t)idx, b1 = (uint8_t)((idx >> 8 & 1u) | (what & 15u) << 1 | (lane & 7u) << 5), b2 = (uint8_t)((lane >> 3 & 1u) << 7);
+    uint32_t i, n = l->n;
+    for (i = 0; i < n && i < SQ_LOCKS; i++)
+        if (l->rec[i][0] == b0 && l->rec[i][1] == b1 && (l->rec[i][2] & 0x80u) == b2)
+            return (int)i;
+    return -1;
+}
+
+static int lk_get(uint32_t pat, uint32_t trk, uint32_t step, uint32_t lane, uint32_t what)   /* the value, or -1 */
+{
+    const int i = lk_find(pat, trk, step, lane, what);
+    return i < 0 ? -1 : (int)(sq.locks[pat % SQ_PATS].rec[i][2] & 127u);
+}
+
+static int lk_set(uint32_t pat, uint32_t trk, uint32_t step, uint32_t lane, uint32_t what, uint32_t v)   /* 0, or -1: the list is full */
+{
+    sq_locks_t *l = &sq.locks[pat % SQ_PATS];
+    const uint32_t idx = (trk % SQ_TRACKS) * SQ_STEPS + step % SQ_STEPS;
+    const uint8_t b2 = (uint8_t)((lane >> 3 & 1u) << 7 | (v & 127u));
+    const int i = lk_find(pat, trk, step, lane, what);
+    if (i >= 0) {
+        l->rec[i][2] = b2;                               /* (one byte: whole at any moment) */
+        return 0;
+    }
+    if (l->n >= SQ_LOCKS)
+        return -1;
+    l->rec[l->n][0] = (uint8_t)idx;                      /* past the end until it is whole */
+    l->rec[l->n][1] = (uint8_t)((idx >> 8 & 1u) | (what & 15u) << 1 | (lane & 7u) << 5);
+    l->rec[l->n][2] = b2;
+    l->n = (uint8_t)(l->n + 1u);
+    return 0;
+}
+
+static void lk_drop(sq_locks_t *l, uint32_t i)           /* record i out: the last one takes its place */
+{
+    const uint32_t last = l->n - 1u;
+    if (i != last) {
+        l->rec[i][1] = 0xFFu;                            /* (setting 15: matches nothing while the others are written) */
+        l->rec[i][0] = l->rec[last][0];
+        l->rec[i][2] = l->rec[last][2];
+        l->rec[i][1] = l->rec[last][1];
+    }
+    l->n = (uint8_t)last;
+}
+
+static void lk_del(uint32_t pat, uint32_t trk, uint32_t step, uint32_t lane, uint32_t what)
+{
+    const int i = lk_find(pat, trk, step, lane, what);
+    if (i >= 0)
+        lk_drop(&sq.locks[pat % SQ_PATS], (uint32_t)i);
+}
+
+static uint32_t lk_idx(const uint8_t *r) { return r[0] | (uint32_t)(r[1] & 1u) << 8; }
+static uint32_t lk_lane(const uint8_t *r) { return (uint32_t)(r[1] >> 5) | (uint32_t)(r[2] >> 7) << 3; }
+
+static void lk_del_step(uint32_t pat, uint32_t trk, uint32_t step, int lane)   /* a step's (lane -1: every drum's) */
+{
+    sq_locks_t *l = &sq.locks[pat % SQ_PATS];
+    const uint32_t idx = (trk % SQ_TRACKS) * SQ_STEPS + step % SQ_STEPS;
+    uint32_t i;
+    for (i = l->n; i-- > 0u; )
+        if (lk_idx(l->rec[i]) == idx && (lane < 0 || lk_lane(l->rec[i]) == (uint32_t)lane))
+            lk_drop(l, i);
+}
+
+static void lk_del_track(uint32_t pat, uint32_t trk)
+{
+    sq_locks_t *l = &sq.locks[pat % SQ_PATS];
+    uint32_t i;
+    for (i = l->n; i-- > 0u; )
+        if (lk_idx(l->rec[i]) / SQ_STEPS == trk % SQ_TRACKS)
+            lk_drop(l, i);
+}
+
+static uint32_t lk_step_count(uint32_t pat, uint32_t trk, uint32_t step)
+{
+    const sq_locks_t *l = &sq.locks[pat % SQ_PATS];
+    const uint32_t idx = (trk % SQ_TRACKS) * SQ_STEPS + step % SQ_STEPS;
+    uint32_t i, c = 0;
+    for (i = 0; i < l->n; i++)
+        c += lk_idx(l->rec[i]) == idx;
+    return c;
+}
 static volatile uint8_t sq_on, sq_rec, sq_trk, sq_patn, sq_next, sq_mute, sq_touch, sq_pdirty, sq_ext;
 static volatile uint32_t sq_tick;                        /* steps started since PLAY */
 static volatile uint32_t sq_base;                        /* the step the pattern last started from (the song's slot began) */
@@ -924,7 +1026,7 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
     uint32_t i, t;
     uint8_t *raw = (uint8_t *)sq_pat;
     if (p == SQ_DEMO) {                      /* the demo: as the firmware has it */
-        _Static_assert(sizeof DEMO_SET == sizeof sq && sizeof(sq_step_t) == 10u, "demo.inc");
+        _Static_assert(sizeof DEMO_SET == SQ_SET2 && sizeof(sq_step_t) == 10u, "demo.inc");
         for (t = 0; t < sizeof sq_pat; t++)
             raw[t] = 0;
         /* DEMO_PACK: records of two bytes, m0 and m1: (m1 >> 2) empty steps, then, if the ten mask bits (m0 and
@@ -943,8 +1045,8 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
                 }
             t++;
         }
-        for (t = 0; t < sizeof sq; t++)
-            ((uint8_t *)&sq)[t] = DEMO_SET[t];
+        for (t = 0; t < sizeof sq; t++)                  /* (the demo has no locks) */
+            ((uint8_t *)&sq)[t] = t < sizeof DEMO_SET ? DEMO_SET[t] : 0u;
         sq_proj = (uint8_t)p;
         sq_pdirty = sq_sdirty = 0;
         return;
@@ -1073,6 +1175,7 @@ static struct {
     uint8_t seqv, song, scur, song_seen, on_seen, pg, lane, rows;   /* (song: the sequencer's second view, its slots) */
     uint8_t dummy_;          /* the sequencer's view: its page of 16, the kit's drum, rows to draw again */
     uint8_t st_key, st_idx, st_made, st_used;   /* the step held (st_key 255: none) */
+    uint8_t lockpg;                          /* its knobs: 0 the step's own, 1 and 2 its locks of the sound, 3 of the mix */
     uint8_t rec_done, spoke, mem_n[SQ_TRACKS], mem_note[SQ_TRACKS][SQ_NOTES], mem_vel[SQ_TRACKS][SQ_NOTES];
     int8_t mark[SQ_TRACKS];                /* where each row's playhead is drawn (-1: nowhere) */
     uint32_t st_t0, rec_t0, mark_tick, auto_t;
@@ -1496,6 +1599,83 @@ static void step_key_up(uint32_t now)
     ui.redraw = 1;
 }
 
+/* The held step's locks. What a track's steps can lock: tracks 1 to 4 the seven settings of their sound (a kit or a
+ * tape sound has none of its own) and, from track 2, pan, room and echo (a drum has no echo); the kit the chosen
+ * drum's seven, its pan and its room; the tape tone, speed and reverse, pan, room and echo. */
+static const uint8_t *lock_patch(void)       /* the sound the held step plays: the track's (the kit: the chosen drum's) */
+{
+    return TRK == SQ_KIT ? res_kit_patch(ui.lane) : bank[sq.patch[TRK] % NPATCH];
+}
+
+static int lock_has(uint32_t what)           /* the chosen track's steps can lock it */
+{
+    const uint32_t m = lock_patch()[R_MODEL];
+    if (what <= 6u)
+        return TRK == SQ_TAPE ? what <= 2u : m < RES_KIT;
+    if (what == LK_PAN || what == LK_SPACE)
+        return TRK != 0u;
+    if (what == LK_ECHO)
+        return TRK != 0u && TRK != SQ_KIT && m != RES_DRUM;
+    return 0;
+}
+
+static int lock_at(uint32_t pg, uint32_t k)  /* the setting under knob k of lock page pg (-1: none) */
+{
+    static const int8_t MIX[4] = {LK_PAN, -1, LK_SPACE, LK_ECHO};
+    const int what = pg == 3u ? MIX[k & 3u] : pg == 2u ? (int)(4u + k) : pg == 1u ? (int)k : -1;
+    return what >= 0 && what != 7 && lock_has((uint32_t)what) ? what : -1;
+}
+
+static int lock_page_has(uint32_t pg)
+{
+    return lock_at(pg, 0u) >= 0 || lock_at(pg, 1u) >= 0 || lock_at(pg, 2u) >= 0 || lock_at(pg, 3u) >= 0;
+}
+
+static uint32_t lock_base(uint32_t what)     /* what the step plays with while it is not locked: the track's own */
+{
+    const uint8_t *p = lock_patch();
+    if (what <= 6u)
+        return p[(TRK == SQ_TAPE ? R_BRIGHT : R_DECAY) + what];
+    if (what == LK_PAN)
+        return sq.mix[MX_PAN][TRK];
+    if (sq.mix[what == LK_SPACE ? MX_SPACE : MX_ECHO][TRK] != MX_SOUND)
+        return sq.mix[what == LK_SPACE ? MX_SPACE : MX_ECHO][TRK];
+    return (uint32_t)p[what == LK_SPACE ? R_SPACE : R_ECHO] * 127u / 99u;
+}
+
+static void lock_knob(uint32_t k, int32_t e) /* a knob of a lock page: the lock made or changed; with GLO held, removed */
+{
+    const uint32_t pat = sq_patn % SQ_PATS, lane = TRK == SQ_KIT ? ui.lane : 0u;
+    const int what = lock_at(ui.lockpg, k);
+    if (what < 0)
+        return;
+    if (plat_buttons() >> B_GLO & 1u)
+        lk_del(pat, TRK, ui.st_idx, lane, (uint32_t)what);
+    else {
+        const int mixv = what >= LK_PAN, had = lk_get(pat, TRK, ui.st_idx, lane, (uint32_t)what);
+        const int32_t v = clamp((had < 0 ? (int32_t)lock_base((uint32_t)what) : had) + e * (mixv ? 2 : 1), 0, mixv ? 127 : 99);
+        if (lk_set(pat, TRK, ui.st_idx, lane, (uint32_t)what, (uint32_t)v) < 0) {
+            app_say("LOCKS", "FULL");
+            return;
+        }
+    }
+    sq_changed();
+    ui.rows |= (uint8_t)(1u << TRK);
+    ui.redraw = 1;
+}
+
+static void lock_page(uint32_t env)          /* EDIT or ENV with a step held: the next page of its locks */
+{
+    uint32_t pg = ui.lockpg;
+    if (env)
+        pg = pg == 3u || !lock_page_has(3u) ? 0u : 3u;
+    else
+        pg = pg == 0u || pg == 3u ? (lock_page_has(1u) ? 1u : 0u) : pg == 1u && lock_page_has(2u) ? 2u : 0u;
+    ui.lockpg = (uint8_t)pg;
+    ui.st_used = 1;                          /* (the step was held for this: letting go is not a tap) */
+    ui.redraw = 1;
+}
+
 static void step_knob(uint32_t k, int32_t e)   /* the held step: note, velocity, length, chance */
 {
     sq_step_t *s = step_at(ui.st_idx);
@@ -1503,6 +1683,10 @@ static void step_knob(uint32_t k, int32_t e)   /* the held step: note, velocity,
     if (!step_has(s) && !step_put(s))
         return;
     ui.st_used = 1;
+    if (ui.lockpg) {
+        lock_knob(k, e);
+        return;
+    }
     if (k == 0u && TRK != SQ_KIT) {
         for (i = 0; i < SQ_NOTES; i++)
             if (s->vel[i] && ((int32_t)s->note[i] + e < 0 || (int32_t)s->note[i] + e > 127))
@@ -1699,13 +1883,22 @@ static void input(void)
         ui.view = (uint8_t)((ui.view + 1u) % VIEWS);
         app_say("VIEW", VIEW[ui.view]);
     }
+    if (ui.st_key == 255u)
+        ui.lockpg = 0;
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         const int steps = ui.seqv && !ui.song && !sq_rec;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
         if (k == B_OCTDN || k == B_OCTUP) {
-            if (steps) {                     /* the steps shown: 16 at a time */
+            if (steps && ui.st_key != 255u && ui.lockpg && k == B_OCTDN) {   /* a lock page: the held step's locks go */
+                lk_del_step(sq_patn % SQ_PATS, TRK, ui.st_idx, TRK == SQ_KIT ? (int)ui.lane : -1);
+                sq_changed();
+                ui.st_used = 1;
+                ui.rows |= (uint8_t)(1u << TRK);
+                ui.redraw = 1;
+                app_say("STEP", "LOCKS CLEARED");
+            } else if (steps) {              /* the steps shown: 16 at a time */
                 ui.pg = (uint8_t)clamp((int32_t)ui.pg + (k == B_OCTUP ? 1 : -1), 0, ((int32_t)sq_round(sq_patn) - 1) / 16);
                 ui.pgheld = 1;
                 ui.rows = 0x3Fu;
@@ -1729,6 +1922,12 @@ static void input(void)
         else if (k == B_REC) {
             ui.rec_t0 = now;
             ui.rec_done = 0;
+        } else if (k == B_EDIT && steps && ui.st_key != 255u) {
+            lock_page(0u);
+            speak_screen(ANN_NOW, 300u);
+        } else if (k == B_ENV && steps && ui.st_key != 255u) {
+            lock_page(1u);
+            speak_screen(ANN_NOW, 300u);
         } else if (k == B_EDIT) {
             if (ui.seqv)                     /* back to the sound */
                 ui.seqv = ui.song = 0;
@@ -1781,6 +1980,7 @@ static void input(void)
             select_patch((uint32_t)((int32_t)cur + e + (int32_t)NPATCH * 8) % NPATCH);
     }
     if ((e = plat_enc(EN_ALGO)) != 0) {
+        ui.lockpg = 0;
         if (ui.seqv)                         /* the sequencer's view: the track */
             select_track((uint32_t)clamp((int32_t)TRK + e, 0, (int32_t)SQ_TRACKS - 1));
         else if (TRK < SQ_KIT)
@@ -2795,6 +2995,14 @@ int app_expect(const char *what, int *got)
         *got = dirty;
     else if (!strcmp(what, "arp"))
         *got = arp_mode;
+    else if (!strcmp(what, "lockpg"))        /* the held step's knobs: 0 its own, 1 2 the sound's locks, 3 the mix's */
+        *got = ui.lockpg;
+    else if (!strcmp(what, "locks"))         /* the pattern's locks */
+        *got = sq.locks[sq_patn % SQ_PATS].n;
+    else if (!strcmp(what, "steplocks"))     /* those of the step last held */
+        *got = (int)lk_step_count(sq_patn % SQ_PATS, TRK, ui.st_idx);
+    else if (!strncmp(what, "lockv", 5) && what[5] >= '0' && what[5] <= '9')   /* its lock of setting N (-1: none) */
+        *got = lk_get(sq_patn % SQ_PATS, TRK, ui.st_idx, TRK == SQ_KIT ? ui.lane : 0u, (uint32_t)(what[6] ? (what[5] - '0') * 10 + (what[6] - '0') : what[5] - '0'));
     else if (!strcmp(what, "track"))
         *got = (int)TRK + 1;
     else if (!strcmp(what, "playing"))

@@ -38,6 +38,7 @@ enum {
 
 void res_init(float *pool);                          /* RES_TOTAL floats */
 void res_patch(const uint8_t *patch);                /* RES_PATCH bytes, copied */
+const uint8_t *res_kit_patch(uint32_t slot);         /* drum 0..11 of the kit, as a patch (RES_PATCH bytes) */
 void res_patch_byte(uint32_t at, uint8_t v);
 void res_sanitize(uint8_t *patch);
 void res_note_on(uint32_t note, uint32_t vel);

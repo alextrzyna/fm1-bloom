@@ -33,6 +33,7 @@ python3 tests/tape_check.py build/host/tape
 run mix build/host/mix
 run mix_pan build/host/mix
 python3 tests/mix_check.py build/host/mix
+run locks build/host/locks
 run leave build/host/leave
 "$PY" tests/leave_check.py build/host/leave/leave.png
 run follow build/host/follow
