@@ -5,7 +5,7 @@
   "author": "Alex Trzyna",
   "license": "MPL-2.0",
   "tagline": "Struck, bowed and blooming resonators, and a tape of old voices",
-  "description": "BLOOM turns the M-VAVE FM-1 into an instrument of physical models: strings whose pitch bends with how hard they are hit, gongs that bloom into brightness, bowls and bars you bow by leaning on a key, resonant drums and a kit. A tape deck plays sliced voices from old public-domain films, and everything runs through a fracturing delay, a freezable room and tape wow. Four parts, a kit and two tape decks play at once over MIDI, so one FM-1 can perform a whole track.",
+  "description": "BLOOM turns the M-VAVE FM-1 into an instrument of physical models: strings whose pitch bends with how hard they are hit, gongs that bloom into brightness, bowls and bars you bow by leaning on a key, resonant drums and a kit. A tape deck plays sliced voices from old public-domain films, and everything runs through a fracturing delay, a freezable room and tape wow. A five-track sequencer takes steps from the keys or records what you play, and chains its patterns into songs. Four parts, a kit and two tape decks play at once over MIDI, so one FM-1 can perform a whole track.",
   "tags": ["synth", "sampler", "ambient", "experimental"],
   "install": "https://alextrzyna.github.io/fm1-bloom/install/",
   "site": "https://alextrzyna.github.io/fm1-bloom/",
