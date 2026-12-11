@@ -1,8 +1,8 @@
 {
-  "what": "Physical models instead of FM: strings that bend with how hard you hit, gongs that bloom, bowls and bars you bow by leaning on a key, drums, and a tape deck of old film voices, through a fracturing delay, a freezable room and tape wow. A sequencer plays it all: six tracks of steps (the tape's voices too), patterns chained into songs, four projects and a demo song. Four parts, a kit and two tape decks play at once over MIDI.",
+  "what": "Physical models instead of FM: strings that bend with how hard you hit, gongs that bloom, bowls you bow by leaning on a key, drums, and a tape deck of old film voices, through a fracturing delay and a freezable room. A six-track step sequencer with songs, projects and a demo song plays it all.",
   "author": "Alex Trzyna",
   "kinds": ["synth", "groove"],
-  "video": "https://youtube.com/shorts/ptgQUpz_t0c",
+  "video": "https://www.youtube.com/watch?v=ptgQUpz_t0c",
   "play": "https://alextrzyna.github.io/fm1-bloom/emu/",
   "cheat": "https://alextrzyna.github.io/fm1-bloom/manual/",
   "image": "docs/img/screen.png",
