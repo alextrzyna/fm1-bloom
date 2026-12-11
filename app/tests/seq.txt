@@ -1,0 +1,533 @@
+# BLOOM's sequencer in the host simulator: build/host/bloom_host tests/seq.txt build/host/seq (then tests/seq_check.py)
+master 4096
+wait 2800
+# the kit: four kicks tapped on the white keys, played back
+tap SEQ
+expect seq 1
+turn K1 -10
+wait 100
+expect tempo 110
+turn ALGO 4
+wait 100
+expect track 5
+tapkey w0
+tapkey w4
+tapkey w8
+tapkey w12
+expect steps 4
+wait 300
+shot seq_kit.png
+leds
+wav kick.wav
+tap PLAY
+wait 2300
+expect playing 1
+leds
+tap PLAY
+wait 300
+wavstop
+expect playing 0
+# a tap on a set step clears it; a held step and a knob: its chance (still there after the hold)
+tapkey w4
+expect steps 3
+tapkey w4
+expect steps 4
+key w8 down 100
+wait 100
+turn K4 -4
+wait 100
+shot seq_hold.png
+key w8 up
+wait 100
+expect steps 4
+# a hat on every other step, by its black key; the track's length to 8
+tapkey b2
+tapkey w0
+tapkey w2
+tapkey w4
+tapkey w6
+tapkey w8
+tapkey w10
+tapkey w12
+tapkey w14
+expect notes 12
+turn K3 -8
+wait 100
+expect length 8
+# track 2: armed, the first key starts it and is step 1; a long note and a short one, written as played
+turn ALGO -3
+wait 100
+expect track 2
+tap REC
+wait 50
+expect rec 1
+wav rec.wav
+key w3 down 100
+wait 30
+expect playing 1
+wait 370
+key w3 up
+wait 418
+key w5 down 90
+wait 60
+key w5 up
+wait 1280
+wavstop
+expect steps 2
+expect notes 2
+wait 100
+shot seq_rec.png
+# it goes round: the same two notes again, with the kit under them
+wav loop.wav
+wait 2182
+wavstop
+# REC tapped again: recording off, and what was written stays
+tap REC
+wait 50
+expect rec 0
+expect steps 2
+tap PLAY
+wait 200
+expect playing 0
+expect rec 0
+# mute: GLO and the fifth white key
+press GLO
+tapkey w4
+release GLO
+expect muted 16
+wav muted.wav
+tap PLAY
+wait 1100
+tap PLAY
+wait 200
+wavstop
+press GLO
+tapkey w4
+release GLO
+expect muted 0
+# pattern B is empty; with GLO held, SELECT takes the pattern along
+turn SELECT 1
+wait 100
+expect pattern 2
+expect steps 0
+turn SELECT -1
+wait 100
+press GLO
+turn SELECT 2
+wait 100
+release GLO
+expect pattern 3
+expect steps 2
+turn SELECT -2
+wait 100
+expect pattern 1
+# saved, and there after a power cycle
+tap SAVE
+wait 400
+reboot
+wait 2800
+tap SEQ
+turn ALGO 1
+wait 100
+expect track 2
+expect steps 2
+turn ALGO 3
+wait 100
+expect notes 12
+expect length 8
+turn SELECT 2
+wait 100
+expect pattern 3
+turn ALGO -3
+wait 100
+expect steps 2
+turn SELECT -2
+wait 100
+# REC held: the track cleared
+press REC
+wait 1200
+release REC
+wait 50
+expect steps 0
+expect rec 0
+# MIDI's clock: 125 a minute for two beats and a bit, then Start; six ticks a step; Stop
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+expect tempo 125
+midi FA 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+midi F8 00 00
+wait 18
+expect playing 1
+expect tick 5
+midi FC 00 00
+wait 50
+expect playing 0
+# it saves itself: a step tapped, nothing touched for three seconds, a power cycle, and it is there
+tapkey w2
+expect steps 1
+expect unsaved 1
+wait 3600
+expect unsaved 0
+reboot
+wait 2800
+tap SEQ
+turn ALGO 1
+wait 100
+expect steps 1
+# projects: HOME and the second white key opens project 2, empty; two steps there; project 1 has its own
+press HOME
+tapkey w1
+release HOME
+wait 100
+expect project 2
+expect steps 0
+expect length 16
+tapkey w5
+tapkey w6
+expect steps 2
+press HOME
+tapkey w0
+release HOME
+wait 100
+expect project 1
+expect steps 1
+press HOME
+tapkey w1
+release HOME
+wait 100
+expect project 2
+expect steps 2
+# the project open is the one it starts on
+reboot
+wait 2800
+expect project 2
+tap SEQ
+turn ALGO 1
+wait 100
+expect steps 2
+# not while it plays
+tap PLAY
+wait 200
+press HOME
+tapkey w0
+release HOME
+wait 100
+expect project 2
+tap PLAY
+wait 200
+press HOME
+tapkey w0
+release HOME
+wait 100
+expect project 1
+# the song, in an empty project: pattern A (a kick on 1) twice, then B (kicks on 1 and 9) once, played once through
+press HOME
+tapkey w2
+release HOME
+wait 100
+expect project 3
+turn ALGO 4
+wait 100
+expect track 5
+tapkey w0
+turn SELECT 1
+wait 100
+expect pattern 2
+tapkey w0
+tapkey w8
+turn SELECT -1
+wait 100
+expect pattern 1
+tap SEQ
+expect view 2
+turn K1 1
+turn K2 1
+tapkey w1
+turn K1 2
+wait 100
+expect bars 3
+turn K3 2
+wait 100
+expect songmode 2
+tapkey w0
+shot song.png
+wav song.wav
+tap PLAY
+wait 700
+expect song 1
+expect pattern 1
+wait 4000
+expect song 2
+expect pattern 2
+shot song_playing.png
+wait 1800
+expect playing 0
+wavstop
+# round and round: after the last slot, the first again
+turn K3 -1
+wait 100
+expect songmode 1
+tap PLAY
+wait 6500
+expect playing 1
+expect song 1
+tap PLAY
+wait 200
+# the song is the project's: there after a power cycle
+wait 3600
+expect unsaved 0
+reboot
+wait 2800
+expect project 3
+expect bars 3
+expect songmode 1
+tap SEQ
+tap SEQ
+expect view 2
+turn ALGO 4
+wait 100
+# PLAY starts at the slot chosen, and empty slots are skipped: slot 2 (B), then slot 5 (A), once
+tapkey w4
+turn K1 1
+wait 100
+expect bars 4
+turn K3 1
+tapkey w1
+wav song2.wav
+tap PLAY
+wait 300
+expect song 2
+wait 2000
+expect song 5
+wait 2000
+expect playing 0
+wavstop
+# a longer pattern is longer in the song: the kit 32 steps in A, so A is two bars a time round
+tap SEQ
+turn K3 16
+wait 100
+expect length 32
+expect bars 7
+tap SEQ
+tapkey w4
+wav song3.wav
+tap PLAY
+wait 3000
+expect playing 1
+expect song 5
+wait 1500
+expect playing 0
+wavstop
+# recording while the song plays: a note in A, and one in B when the song has moved on to it
+tap SEQ
+turn K3 -16
+wait 100
+expect length 16
+tap SEQ
+turn K3 -1
+tapkey w0
+tap SEQ
+turn ALGO -3
+wait 100
+expect track 2
+tap REC
+wait 50
+tap PLAY
+wait 400
+tapkey w3
+wait 3900
+expect song 2
+tapkey w5
+wait 500
+tap PLAY
+wait 200
+expect pattern 2
+expect steps 1
+turn SELECT -1
+wait 100
+expect pattern 1
+expect steps 1
+# settings saved by the first sequencer build (no song in them) still load: the lengths kept, the song empty
+turn ALGO 3
+turn K3 -4
+wait 100
+expect length 12
+wait 3600
+expect unsaved 0
+expect oldsave 0
+reboot
+wait 2800
+expect project 3
+expect bars 0
+tap SEQ
+turn ALGO 4
+wait 100
+expect length 12
+turn ALGO -3
+wait 100
+expect steps 1
+tap SEQ
+expect view 2
+# SEQ again: the steps; and project 1 as it was
+tap SEQ
+expect view 1
+press HOME
+tapkey w0
+release HOME
+wait 100
+expect project 1
+# the plain view again: the keys play, EDIT leaves the sequencer
+tap EDIT
+expect seq 0
+expect page 0

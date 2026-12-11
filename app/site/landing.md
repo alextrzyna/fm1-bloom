@@ -13,6 +13,10 @@ a single pass, with no overdubs. Or [watch it on YouTube](https://www.youtube.co
 [A second track](img/bloom-demo-2.mp3) shows what version 0.2 added: pitch bend on the lead, the FM-1's own
 arpeggiator, a driven bass, a pad that pumps under the kick, and the sustain pedal.
 
+Version 0.3 adds a sequencer: five tracks of steps (four sounds and the kit), tapped on the white keys or recorded
+as you play, four patterns chained into a song, and four projects that save themselves. PLAY, REC and SEQ do what
+they do on the FM-1's other grooveboxes.
+
 This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.
 
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.

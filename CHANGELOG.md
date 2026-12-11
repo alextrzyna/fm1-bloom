@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3 (beta)
+
+- **A sequencer.** Five tracks (the four parts and the kit) of up to 64 steps, each track its own length; four
+  patterns. SEQ opens its view: the white keys are the steps, ALGO chooses the track, the black keys choose the
+  kit's drum, a held step and a knob set its note, velocity, length and chance. REC records what is played, to the
+  nearest step. PLAY starts and stops. GLO with the white keys mutes tracks. Tempo, swing, each track's length and
+  level are on the knobs. Steps start on their exact sample.
+- **A song** a project: sixteen slots, each a pattern and how many times it goes round, played round or once
+  (SEQ a second time shows it).
+- **Four projects**, each its four patterns, its tracks' sounds, lengths and levels, its tempo and swing: HOME with
+  the first four white keys. A project saves itself three seconds after it stops or was last changed; the sounds
+  still wait for SAVE.
+- MIDI clock, Start and Stop are followed by the sequencer; the arpeggiator's tempo follows the clock too.
+- The panel reaches all four parts: the keys, PRESET and the sound's pages go to the track chosen.
+- **Fixed:** the screen reader was never told anything. It now hears every message, the sound, page or track when
+  it changes, a knob's value as it turns, and the whole screen when it asks.
+- **Changed:** the room's freeze is on FX (it was on REC). Channel 1's notes play the track chosen on the panel
+  (track 1 unless you change it). Changing the octave no longer stops sounding notes.
+
 ## 0.2 (beta)
 
 Playing:

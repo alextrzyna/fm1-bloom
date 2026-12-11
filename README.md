@@ -44,10 +44,13 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
   processor.
 - **Velocity and pressure from the FM-1's own keys.** Pressure is the bow.
 - **Fracture delay:** a tempo delay whose repeats can break into pitched grains.
-- **A room** from small to very large, with a freeze on the REC button.
+- **A room** from small to very large, with a freeze on the FX button.
 - **Tape wow** over the whole output, for the sound of an old machine.
 - **A screen that shows the sound:** sand on a vibrating plate (Chladni's figures), thrown about while a note
   sounds and settling on the lines as it rings down. Each model has its own colour and pattern.
+- **A sequencer:** five tracks (four sounds and the kit) of up to 64 steps, four patterns a project chained
+  into a song, four projects that save themselves. Tap steps on the white keys or record what you play; PLAY, REC and SEQ work as they do on
+  the FM-1's other grooveboxes. It follows MIDI clock.
 - **An arpeggiator** on the ARP button: up, down, up and down or random, over one to three octaves.
 - **Pitch bend and sustain pedal** over MIDI, on every part. Bend moves notes that are already sounding.
 - **Multitimbral over MIDI:** four parts, the kit and two tape decks at once, each with its own level, pan, room
@@ -84,7 +87,8 @@ If the FM-1 will not start, hold OCT− while switching it on to reach the updat
 | Knobs 1 to 4 | The four values named on the screen |
 | OCT− / OCT+ | Octave |
 | ARP | The arpeggiator on and off (its page: mode, tempo, step, octaves) |
-| REC | Freeze the room, and let it go |
+| FX | Freeze the room, and let it go |
+| SEQ, PLAY, REC | The sequencer: its view (steps on the white keys, ALGO chooses the track), start and stop, record |
 | SAVE | Save all sounds to the FM-1 (it lights while there are unsaved changes) |
 | MASTER | Volume |
 | Keys | Notes, with velocity; lean on a held key to bow |
@@ -93,7 +97,8 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 
 ## Limits to know about
 
-- The arpeggiator keeps its own tempo: MIDI clock is not followed.
+- The sequencer is a first version: no parameter locks, and its notes are not sent to MIDI out.
+- The delay's time does not follow MIDI clock, and BLOOM does not send clock.
 - The per-part filter, crusher, drive, ducking and sends are reached over MIDI only; the panel edits one sound.
 - No Bluetooth MIDI in this build.
 - A few sounds are imperfect: THAI GONG rings mostly at its fifth, and BEND STEEL goes sharp on hard high notes.
@@ -104,7 +109,8 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 - **Your own voices without rebuilding:** a web page that takes the WAVs you drop on it, cuts and packs them, and
   sends them to the FM-1 over USB. Today, changing the reels means rebuilding the firmware
   ([how](app/samples/SOURCES.md)), and about 27 seconds fit.
-- MIDI clock, for the arpeggiator and the delay.
+- The sequencer: per-step changes to the sound, MIDI out.
+- MIDI clock for the delay's time, and clock out.
 - The per-part filter, crusher, drive, ducking and sends on the panel.
 
 ## Building and testing

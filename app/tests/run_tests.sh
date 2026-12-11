@@ -11,3 +11,6 @@ build/host/bloom_host tests/basic.txt build/host | tail -1
 mkdir -p build/host/play
 build/host/bloom_host tests/play.txt build/host/play | tail -1
 python3 tests/play_check.py build/host/play
+mkdir -p build/host/seq
+build/host/bloom_host tests/seq.txt build/host/seq | tail -1
+python3 tests/seq_check.py build/host/seq

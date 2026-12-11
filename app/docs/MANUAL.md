@@ -21,18 +21,25 @@ At power-on the name is written in sand and shaken into the first sound's figure
 | Control | What it does |
 |---|---|
 | PRESET | Choose a sound, 1 to 80 |
-| ALGO | Change this sound's model: STRING, GONG, BOWL, DRUM, KIT, TAPE |
+| ALGO | Change this sound's model: STRING, GONG, BOWL, DRUM, KIT, TAPE. In the sequencer's view: choose the track |
 | SELECT | Turn the page |
 | EDIT | Next page |
 | Knobs 1 to 4 | Change the four values on the screen |
-| OCT− / OCT+ | Octave down and up (−3 to +2). Sounding notes stop |
+| OCT− / OCT+ | Octave down and up (−3 to +2) |
 | ARP | The arpeggiator on and off. The button stays lit while it is on |
-| REC | Freeze the room: what is in it rings on without end. Press again to let it go. The button stays lit |
-| SAVE | Save all 80 sounds to the FM-1. It lights while there are unsaved changes |
+| FX | Freeze the room: what is in it rings on without end. Press again to let it go. The button stays lit |
+| PLAY | Start and stop the sequencer |
+| REC | Record what you play into the sequencer. Hold it to clear a track |
+| SEQ | The sequencer's view, then the song's: [the sequencer](#the-sequencer) |
+| GLO | Held, with the first five white keys: mute tracks |
+| HOME | Held, with the first four white keys: open project 1 to 4 |
+| SAVE | Save all 80 sounds and the open project to the FM-1. It lights while there are unsaved changes |
 | MASTER | Volume |
 | Keys | Notes, from F. How hard you touch is the velocity. Lean on a held key to bow (GONG and BOWL) |
 
 Changes to a sound stay until you switch the FM-1 off. Press SAVE to keep them.
+
+In BLOOM 0.2 the room's freeze was on REC. It moved to FX when REC became the sequencer's.
 
 ## Pages and knobs
 
@@ -57,9 +64,9 @@ page, ARP, belongs to the instrument and not to the sound.
 ### The arpeggiator
 
 Hold keys and it plays them one at a time, in the order MODE says, over as many octaves as OCTAVES says. It plays the
-panel's sound, from the FM-1's keys and from MIDI channel 1 alike. The ARP button turns it on as it last was. Its
-settings are not saved with the sounds: it starts at UP, 120, 1/16 when the FM-1 is switched on. It keeps its own
-tempo; MIDI clock is not followed.
+chosen track's sound, from the FM-1's keys and from MIDI channel 1 alike. The ARP button turns it on as it last was. Its
+mode, step and octaves are not saved: it starts at UP, 1/16 when the FM-1 is switched on. Its tempo is the
+sequencer's, and follows MIDI clock when there is one.
 
 ### STRING
 
@@ -129,6 +136,66 @@ Six reels of narration, cut by word. Each key from the lowest F is a word; hold 
 
 The words are in [SOURCES.md](../samples/SOURCES.md), with how to put in your own.
 
+## The sequencer
+
+![The sequencer's view: five rows of sixteen steps, the chosen track's sound at the top, tempo, swing, length and level at the bottom](img/screen-seq.png "The sequencer")
+
+BLOOM plays itself: five tracks of steps, looping. Tracks 1 to 4 are four sounds; track 5 is the kit. A pattern is up
+to 64 sixteenth notes a track, each track with its own length, and there are four patterns, A to D.
+
+**SEQ** opens the sequencer's view, SEQ again shows [the song](#the-sequencer), and EDIT goes back to the sound.
+**PLAY** starts and stops from any view.
+
+| In the sequencer's view | What it does |
+|---|---|
+| ALGO | Choose the track: 1 to 4, or the kit. The keys, PRESET and the sound's pages follow the track |
+| PRESET | The track's sound |
+| White keys | The sixteen steps on the screen. Tap one to put a note there; tap it again to take it away |
+| Black keys | On the kit: choose which drum the steps are for (kick, snare, hat, open hat, clap, rim, shaker, three toms, crash) |
+| OCT− / OCT+ | The steps shown: 1 to 16, 17 to 32 and so on |
+| Hold a step, turn a knob | That step's NOTE, VELOCITY, LENGTH (in steps, to a quarter) and CHANCE (how often it plays) |
+| Knobs 1 to 4 | With no step held: TEMPO, SWING, the track's LENGTH in steps, the track's LEVEL |
+| SELECT | The pattern, A to D. While it plays, the new one starts on the bar. Hold GLO as you turn and the pattern you are on is copied to the one you go to |
+
+A tapped step gets the notes you last played on that track, up to four of them: play a chord, open the sequencer,
+and each tap puts that chord on a step. On the kit, a step can hold four drums.
+
+**Recording.** Tap **REC** and the keys are a keyboard again. What you play is written into the pattern on the
+nearest step, with its velocity and how long you held it, and stays as the pattern comes round; play again to add
+to it. If the sequencer is stopped, your first note starts it and becomes step 1. PLAY, or REC again, ends the
+recording. The arpeggiator's notes are recorded too. Hold REC for a second to clear the chosen track.
+
+**Mutes.** Hold **GLO** and tap one of the first five white keys to mute or unmute tracks 1 to 4 and the kit.
+
+**The lights.** PLAY blinks with the beat, and is red while recording. In the sequencer's view the white keys show
+the track's steps, and a bright one moves along them as it plays.
+
+**The song.** Press **SEQ** again in the sequencer's view for the song: sixteen slots, played in order. The white
+keys (or SELECT) choose a slot. Knob 1 gives it a PATTERN (A to D, or none), knob 2 its REPEATS (1 to 16), knob 3
+turns the SONG on: ROUND plays the slots over and over, ONCE stops after the last, OFF loops one pattern as before.
+Knob 4 is the tempo. With the song on, PLAY starts at the chosen slot, and each pattern goes round as many times as
+its slot says before the next begins; empty slots are skipped. A time round is the pattern's longest track, in whole
+bars, so sixteen slots of four-bar patterns repeated sixteen times is over a thousand bars. The bottom line shows
+the song's length in bars. SEQ once more goes back to the steps, which follow the song as it plays, and you can
+record and edit while it runs. Each project has its own song.
+
+**Projects.** There are four. A project is its four patterns, its song, each track's sound, length and level, the tempo and
+the swing. Hold **HOME** and tap one of the first four white keys to open project 1 to 4; the top of the screen
+shows which, before the pattern's letter (2A is project 2, pattern A). The sequencer must be stopped. BLOOM starts
+on the project that was open.
+
+**Saving.** A project saves itself: three seconds after you stop, or after your last change while stopped, with no
+key held. SAVE lights while there is something not yet saved, and saves at once when pressed (stop first: BLOOM
+does not save while it plays). Opening another project saves the one you leave. Changes to the sounds themselves
+are not saved by themselves: they wait for SAVE, as before.
+
+**The tempo** is shared with the arpeggiator. When MIDI clock comes in, both follow it, and MIDI Start and Stop
+start and stop the sequencer.
+
+The delay, the room's size and the chorus are track 1's sound's. Tracks 2 to 4 send into the delay as much as their
+own sound's ECHO says, and into the room as much as its ROOM says. The kick ducks tracks 2 to 4 a little, as it does
+over MIDI.
+
 ## The sounds
 
 | Model | Sounds |
@@ -150,8 +217,8 @@ BLOOM listens on USB and on the TRS MIDI input, and sends the keys you play to U
 
 | Channel | Plays |
 |---|---|
-| 1 | The panel's sound. A program change chooses it, as PRESET does |
-| 2, 3, 4 | Three more sounds at once, each chosen by a program change on its channel |
+| 1 | Track 1's sound. A program change chooses it. Its notes play the track chosen on the panel, as the keys do, and are recorded as the keys are |
+| 2, 3, 4 | Tracks 2 to 4: three more sounds at once, each chosen by a program change on its channel |
 | 10 | The kit |
 | 5 | Tape deck 1: each note is a word of the reel (note 36 is the first) |
 | 6 | Tape deck 2: one word, played at the key's pitch (note 60 is as recorded) |
@@ -221,7 +288,8 @@ the tape decks do not bend.
 
 ### Not there yet
 
-MIDI clock is not read: the arpeggiator and the delay do not follow it. The tape decks have no sustain pedal.
+The delay's time does not follow MIDI clock (the sequencer and the arpeggiator's tempo do). BLOOM does not send
+clock. The sequencer's notes are not sent to MIDI out. The tape decks have no sustain pedal.
 
 ## Playing a whole track
 
