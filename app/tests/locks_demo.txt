@@ -16,13 +16,13 @@ turn SELECT 3
 wait 150
 expect pattern 5
 expect locks 14
-# the break's figure: its ninth step plays the music box (sound 40 on the panel)
+# the break's figure: its ninth step plays the koto (sound 24 on the panel)
 turn ALGO 2
 wait 100
 expect track 3
 key w8 down 100
 wait 200
-expect lockv12 39
+expect lockv12 23
 key w8 up
 wait 200
 expect notes 28

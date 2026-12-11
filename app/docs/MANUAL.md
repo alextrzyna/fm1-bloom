@@ -199,7 +199,7 @@ are saved with the project.
 
 The demo song uses them, so you can see and hear each kind: in its groove (pattern B) the rim click walks from
 left to right and the bar's last snares go into the room; in the break (pattern E) three notes of the figure are
-played by MUSIC BOX, the voice is thrown into the delay, and the snare roll sweeps across. Hold a step with a dot
+played by KOTO, the voice is thrown into the delay, and the snare roll sweeps across. Hold a step with a dot
 and press EDIT or ENV to see what is locked.
 
 **Recording.** Tap **REC** and the keys are a keyboard again. What you play is written into the pattern on the
