@@ -1058,6 +1058,8 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
     }
     for (i = 0; i <= SQ_SONG; i++)
         sq.song[i] = 0;                      /* (song_mode is the byte after the slots) */
+    for (i = 0; i < sizeof sq.locks; i++)
+        ((uint8_t *)sq.locks)[i] = 0;
     sq.bpm = 120;
     sq.swing = 50;
     for (t = 0; t < SQ_TRACKS; t++) {
@@ -1084,11 +1086,17 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
             for (i = 0; i <= SQ_SONG; i++)
                 sq.song[i] = (&old.song[0])[i];
     } else {
-        static uint8_t now[sizeof sq];       /* (not into sq itself: a save of another kind must not half overwrite it) */
-        if (plat_store_load(proj_obj(p, 0u), now, sizeof now) == (int)sizeof now && now[0] == 2u)
-            for (i = 0; i < sizeof now; i++)
+        /* (not into sq itself: a save of another kind must not half overwrite it.) The settings are version 2 with
+         * or without the locks after them: 0.5 saved them without, and reads the first part of these as its own */
+        static uint8_t now[sizeof sq];
+        const int got = plat_store_load(proj_obj(p, 0u), now, sizeof now);
+        if ((got == (int)sizeof now || got == (int)SQ_SET2) && now[0] == 2u)
+            for (i = 0; i < (uint32_t)got; i++)
                 ((uint8_t *)&sq)[i] = now[i];
     }
+    for (i = 0; i < SQ_PATS; i++)
+        if (sq.locks[i].n > SQ_LOCKS)
+            sq.locks[i].n = 0;
     sq.ver = 2;
     for (t = 0; t < SQ_TRACKS; t++)
         sq.patch[t] = (uint8_t)(sq.patch[t] % NPATCH);
@@ -1524,7 +1532,7 @@ static void step_touched(void)
 
 static void step_clear(sq_step_t *s)
 {
-    uint32_t k, any = 0;
+    uint32_t k, i, any = 0;
     for (k = 0; k < SQ_NOTES; k++) {
         if (TRK != SQ_KIT || s->note[k] % 12u == ui.lane)
             s->vel[k] = 0;
@@ -1532,6 +1540,11 @@ static void step_clear(sq_step_t *s)
     }
     if (!any)
         s->len = s->miss = 0;
+    i = (uint32_t)(s - sq_pat[sq_patn % SQ_PATS].st[TRK]);   /* its locks go with it (the kit: the chosen drum's) */
+    if (i < SQ_STEPS && lk_step_count(sq_patn % SQ_PATS, TRK, i)) {
+        lk_del_step(sq_patn % SQ_PATS, TRK, i, TRK == SQ_KIT ? (int)ui.lane : -1);
+        sq_changed();
+    }
     step_touched();
 }
 
@@ -1867,6 +1880,8 @@ static void input(void)
         uint8_t *raw = (uint8_t *)sq_pat[sq_patn % SQ_PATS].st[TRK];
         for (i = 0; i < sizeof sq_pat[0].st[0]; i++)
             raw[i] = 0;
+        lk_del_track(sq_patn % SQ_PATS, TRK);
+        sq_changed();
         ui.rec_done = 1;
         step_touched();
         app_say(TRK == SQ_KIT ? "KIT" : TRK == SQ_TAPE ? "TAPE" : "TRACK", "CLEARED");
@@ -1996,6 +2011,13 @@ static void input(void)
             uint32_t to = (uint32_t)clamp((int32_t)sq_next + e, 0, (int32_t)SQ_PATS - 1), from = sq_patn % SQ_PATS, i;
             if (to != from && (btn >> B_GLO & 1u)) {
                 sq_pat[to] = sq_pat[from];
+                sq.locks[to].n = 0;          /* (none while they are copied: the sequencer may be reading) */
+                for (i = 0; i < SQ_LOCKS; i++) {
+                    sq.locks[to].rec[i][0] = sq.locks[from].rec[i][0];
+                    sq.locks[to].rec[i][1] = sq.locks[from].rec[i][1];
+                    sq.locks[to].rec[i][2] = sq.locks[from].rec[i][2];
+                }
+                sq.locks[to].n = sq.locks[from].n;
                 for (i = 0; i < SQ_TRACKS; i++)
                     sq.len[to][i] = sq.len[from][i];
                 sq_pdirty |= (uint8_t)(1u << to);

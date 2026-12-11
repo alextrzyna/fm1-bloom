@@ -1,0 +1,103 @@
+# locks are saved with the project and come back; changing a step's notes keeps its locks; a step tapped away, a
+# track cleared (REC held) and a pattern copied (GLO and SELECT) take theirs along
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 1
+wait 60
+expect track 2
+key w4 down 100
+wait 100
+tap EDIT
+wait 60
+turn K1 -120
+wait 60
+turn K1 5
+wait 60
+turn K2 -120
+wait 60
+turn K2 6
+wait 60
+key w4 up
+wait 100
+key w8 down 100
+wait 100
+tap EDIT
+wait 60
+turn K1 -120
+wait 60
+turn K1 7
+wait 60
+key w8 up
+wait 100
+expect locks 3
+# the step's own knobs (its note, its velocity): its locks stay
+key w4 down 100
+wait 100
+turn K1 2
+wait 60
+turn K2 -3
+wait 60
+expect steplocks 2
+key w4 up
+wait 100
+expect steps 2
+expect locks 3
+tap SAVE
+wait 1500
+expect unsaved 0
+reboot
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 1
+wait 60
+expect steps 2
+expect locks 3
+key w8 down 100
+wait 100
+tap EDIT
+wait 60
+expect lockv0 7
+key w8 up
+wait 100
+# the pattern copied to the next: its locks too
+press GLO
+wait 60
+turn SELECT 1
+wait 100
+release GLO
+wait 100
+expect pattern 2
+expect steps 2
+expect locks 3
+turn SELECT -1
+wait 100
+expect pattern 1
+# a locked step tapped away: its lock goes with it
+tapkey w8
+wait 100
+expect steps 1
+expect locks 2
+# REC held clears the track and its locks; another track's stay
+turn ALGO 1
+wait 60
+expect track 3
+key w0 down 100
+wait 100
+tap EDIT
+wait 60
+turn K1 1
+wait 60
+key w0 up
+wait 100
+expect locks 3
+turn ALGO -1
+wait 60
+press REC
+wait 1300
+release REC
+wait 100
+expect steps 0
+expect locks 1

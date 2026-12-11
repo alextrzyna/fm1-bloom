@@ -1,0 +1,38 @@
+# a project saved by 0.5 (tests/saved-by-0.5.flash.gz, made by that release in this simulator: tempo 113, three
+# steps on track 2, two on the kit) opens as it was, with no locks; it takes locks, and they are saved
+flash_load build/host/locks05/saved-by-0.5.flash
+reboot
+wait 2800
+expect project 1
+expect tempo 113
+tap SEQ
+wait 100
+turn ALGO 1
+wait 60
+expect steps 3
+expect locks 0
+key w4 down 100
+wait 100
+tap EDIT
+wait 60
+turn K1 1
+wait 60
+key w4 up
+wait 100
+expect locks 1
+turn ALGO 3
+wait 60
+expect track 5
+expect steps 2
+tap SAVE
+wait 1500
+expect unsaved 0
+reboot
+wait 2800
+expect tempo 113
+tap SEQ
+wait 100
+turn ALGO 1
+wait 60
+expect steps 3
+expect locks 1
