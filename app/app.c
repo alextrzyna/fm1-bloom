@@ -42,6 +42,9 @@ static void ev_push(uint32_t type, uint32_t a, uint32_t b)
 }
 
 static volatile uint8_t midi_pc, stats_req, vis_note = 62;   /* vis_note: the last note played, for the plate */
+#ifdef BLOOM_PROF
+static uint8_t prof_req, bench_req;   /* a measuring build's requests */
+#endif
 static volatile uint32_t voices_now;
 static volatile uint8_t vis_pnote[RES_PARTS + 1u] = {62, 50, 57, 69, 60, 53};   /* each track's last note: its strip of sand's figure */
 static volatile uint8_t frozen;
@@ -666,6 +669,12 @@ static void midi_in(void)                    /* audio interrupt */
                 res_all_off();
             else if (d1 == 119u)
                 stats_req = 1;
+#ifdef BLOOM_PROF
+            else if (d1 == 118u)
+                prof_req = 1;
+            else if (d1 == 117u)
+                bench_req = 1;
+#endif
         }
     }
 }
@@ -697,15 +706,75 @@ static void mix_apply(uint32_t t)            /* track t's place in the mix, to i
     }
 }
 
+/* A measuring build (dsp/res.h BLOOM_PROF; tools/prof.py, tools/bench.py): ticks of 1/24 us spent in each part of
+ * the render and the blocks counted, sent when CC 118 asks; CC 117: what the processor's operations cost */
+#ifdef BLOOM_PROF
+static uint32_t prof_acc[16], prof_n;
+extern uint32_t res_prof[4];
+#define PROF(i, code) do { uint32_t t_ = plat_ticks24(); code; prof_acc[i] += plat_ticks24() - t_; } while (0)
+#define PROF_ADD(i, t) (prof_acc[i] += (t))
+#else
+#define PROF(i, code) do { code; } while (0)
+#define PROF_ADD(i, t) ((void)0)
+#endif
 static void half_job(uint32_t arg)           /* the odd voices: on the second core when it runs */
 {
     (void)arg;
-    res_render_half(&mix2, job_n, 1u);
+    PROF(14, res_render_half(&mix2, job_n, 1u));
 }
+
+#ifdef BLOOM_PROF
+static float bx[256], by[256];
+static int16_t bi16[256];
+static volatile float bsink;
+static volatile uint32_t bsinku;
+static __attribute__((noinline)) uint32_t bench(uint32_t k)   /* ticks for 4096 rounds of operation k */
+{
+    uint32_t i, t0, rng = 12345u, u = 1u, c0 = 0, c1 = 0;
+    float acc = 1.0f, m = 0.0f;
+    const float kf = bsink + 1.0000001f, cf = bsink + 0.5f;
+    const struct plat_cache_ram *const crp = plat_cache_ram();
+    float *const cr = crp && crp->bytes >= 1024u ? (float *)(void *)crp->base : 0;
+    for (i = 0; cr && i < 256u; i++)
+        cr[i] = (float)(i * 37u % 101u) * 0.01f + 0.5f;
+    for (i = 0; i < 256u; i++) {
+        bx[i] = (float)(i * 37u % 101u) * 0.01f + 0.5f;
+        bi16[i] = (int16_t)(i * 97u);
+    }
+    t0 = plat_ticks24();
+    switch (k) {
+    case 0: for (i = 0; i < 4096u; i++) u += bsinku; break;                                 /* an empty round: a volatile read, an add */
+    case 1: for (i = 0; i < 4096u; i++) { u += bsinku; acc += bx[i & 255u]; } break;        /* + a load and a float add */
+    case 2: for (i = 0; i < 4096u; i++) { u += bsinku; acc = acc * kf; } break;             /* + a float multiply */
+    case 3: for (i = 0; i < 4096u; i++) { u += bsinku; acc = cf / (acc + cf); } break;      /* + a divide and an add */
+    case 4: for (i = 0; i < 4096u; i++) { u += bsinku; acc = fm_sqrtf(acc + cf); } break;   /* + a square root and an add */
+    case 5: if (cr) for (i = 0; i < 4096u; i++) { u += bsinku; acc += cr[i & 255u]; } break;   /* + a load from the cache RAM and a float add */
+    case 6: for (i = 0; i < 4096u; i++) { u += bsinku; rng = rng * 1664525u + 1013904223u; if (rng & (1u << 16)) c0 += 3u; else c1 ^= rng; } break;   /* + a branch no one can guess (and the generator) */
+    case 7: for (i = 0; i < 4096u; i++) { u += bsinku; rng = rng * 1664525u + 1013904223u; if (i & (1u << 16)) c0 += 3u; else c1 ^= rng; } break;     /* + the same, never taken */
+    case 8: for (i = 0; i < 4096u; i++) { u += bsinku; m = fm_maxf(m, bx[i & 255u]); } break;   /* + a load, a compare and a choice */
+    case 9: for (i = 0; i < 4096u; i++) { u += bsinku; c0 += (uint32_t)(int32_t)(bx[i & 255u] * 100.0f); } break;   /* + load, multiply, to an integer */
+    case 10: for (i = 0; i < 4096u; i++) { u += bsinku; acc += (float)bi16[i & 255u]; } break;   /* + an int16 load, to a float, add */
+    case 11: for (i = 0; i < 4096u; i++) { u += bsinku; acc = fm_tanhf(acc * 0.5f + cf); } break;   /* + tanh */
+    case 12: for (i = 0; i < 4096u; i++) { u += bsinku; acc = acc * kf + bx[i & 255u] * cf; } break;   /* + two multiplies, an add, a load */
+    case 13: if (cr) for (i = 0; i < 4096u; i++) { u += bsinku; acc = acc * kf; cr[i & 255u] = acc; } break;   /* + a multiply and a store to the cache RAM */
+    case 14: for (i = 0; i < 4096u; i++) { u += bsinku; if (++c0 >= 1009u) c0 = 0u; acc += bx[c0 & 255u]; } break;   /* + a counter that wraps, a load, an add */
+    default: for (i = 0; i < 4096u; i++) { u += bsinku; acc = acc * kf; by[i & 255u] = acc; } break;   /* + a multiply and a store */
+    }
+    t0 = plat_ticks24() - t0;
+    bsink = acc + m + by[7] + by[200] + (cr ? cr[9] : 0.0f);
+    bsinku = u + c0 + c1 + rng;
+    bsinku = 0u;
+    bsink = 0.0f;
+    return t0;
+}
+#endif
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     float gain = (float)master_q12 * (8300000.0f / 4096.0f);
+#ifdef BLOOM_PROF
+    const uint32_t prof_t0 = plat_ticks24();
+#endif
     while (ev_r != ev_w) {
         ev_t e = evq[ev_r];
         ev_r = (ev_r + 1u) % NEV;
@@ -757,6 +826,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (n > APP_BLOCK)
         n = APP_BLOCK;
     arp_run(n);
+#ifdef BLOOM_PROF
+    PROF_ADD(1, plat_ticks24() - prof_t0);
+#endif
     sq_blocks++;
     if (sq_ext && (sq_ext_left -= (float)n) <= 0.0f) {   /* the clock from outside has stopped: its own again */
         sq_ext = 0;
@@ -764,23 +836,26 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             sq_phase = sq_span;
     }
     while (n) {                                          /* a step that starts inside the block: the block in two */
-        uint32_t m = sq_advance(n);
-        res_begin();
+        uint32_t m;
+        PROF(2, m = sq_advance(n); res_begin());
         job_n = m;
         {
             int on2 = two_cores && plat_cpu2_on() && plat_cpu2_run(half_job, 0);
-            res_render_half(&mix, m, 0u);
-            if (!on2 || plat_cpu2_wait() != 0)
-                half_job(0);
+            PROF(3, res_render_half(&mix, m, 0u));
+            PROF(4, if (!on2 || plat_cpu2_wait() != 0) half_job(0));
         }
-        res_finish(&mix, &mix2, m);
-        tape_render(&mix, m);
-        fx_render(mix.a, mix.b, mix.d, mix.c, mix.e, outl, outr, m);
-        fx_out(outl, outr, mix.x, mix.y, lr, m, gain);
+        PROF(5, res_finish(&mix, &mix2, m));
+        PROF(6, tape_render(&mix, m));
+        PROF(7, fx_render(mix.a, mix.b, mix.d, mix.c, mix.e, outl, outr, m));
+        PROF(8, fx_out(outl, outr, mix.x, mix.y, lr, m, gain));
         lr += 2u * m;
         n -= m;
     }
     voices_now = res_active() + tape_active();
+#ifdef BLOOM_PROF
+    PROF_ADD(0, plat_ticks24() - prof_t0);
+    prof_n++;
+#endif
 }
 
 void app_panic(void)
@@ -849,9 +924,25 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
     uint32_t i, t;
     uint8_t *raw = (uint8_t *)sq_pat;
     if (p == SQ_DEMO) {                      /* the demo: as the firmware has it */
-        _Static_assert(sizeof DEMO_PAT == sizeof sq_pat && sizeof DEMO_SET == sizeof sq, "demo.inc");
+        _Static_assert(sizeof DEMO_SET == sizeof sq && sizeof(sq_step_t) == 10u, "demo.inc");
         for (t = 0; t < sizeof sq_pat; t++)
-            raw[t] = ((const uint8_t *)DEMO_PAT)[t];
+            raw[t] = 0;
+        /* DEMO_PACK: records of two bytes, m0 and m1: (m1 >> 2) empty steps, then, if the ten mask bits (m0 and
+         * m1 & 3) are not all 0, one step: its bytes whose mask bit is set follow, the others are 0 */
+        for (i = 0, t = 0; i + 1u < sizeof DEMO_PACK; ) {
+            uint32_t m = DEMO_PACK[i] | ((uint32_t)(DEMO_PACK[i + 1u] & 3u) << 8), b;
+            t += DEMO_PACK[i + 1u] >> 2;
+            i += 2u;
+            if (!m)
+                continue;
+            for (b = 0; b < 10u; b++)
+                if (m >> b & 1u) {
+                    if (t * 10u + b < sizeof sq_pat && i < sizeof DEMO_PACK)
+                        raw[t * 10u + b] = DEMO_PACK[i];
+                    i++;
+                }
+            t++;
+        }
         for (t = 0; t < sizeof sq; t++)
             ((uint8_t *)&sq)[t] = DEMO_SET[t];
         sq_proj = (uint8_t)p;
@@ -2541,6 +2632,42 @@ void app_frame(void)
     static uint32_t last_tick, last_voices, draws_t0;
     uint32_t now = plat_ms();
     input();
+#ifdef BLOOM_PROF
+    if (prof_req) {                          /* F0 7D 42 50, then 16 averages in us a block, 14 bits each, F7 */
+        uint8_t f[4 + 32 + 1] = {0xF0, 0x7D, 0x42, 0x50};
+        uint32_t i, nb = prof_n ? prof_n : 1u;
+        prof_req = 0;
+        for (i = 9; i < 13; i++)
+            prof_acc[i] = res_prof[i - 9u];
+        for (i = 0; i < 16u; i++) {
+            uint32_t us = prof_acc[i] / 24u / nb;
+            f[4u + 2u * i] = (uint8_t)((us >> 7) & 0x7Fu);
+            f[5u + 2u * i] = (uint8_t)(us & 0x7Fu);
+            prof_acc[i] = 0;
+        }
+        res_prof[0] = res_prof[1] = res_prof[2] = res_prof[3] = 0;
+        prof_n = 0;
+        f[36] = 0xF7;
+        plat_sysex_send(f, sizeof f);
+    }
+    if (bench_req) {                         /* what this processor's operations cost: F0 7D 42 51, 16 times 14 bits (ticks of 1/24 us for 4096 rounds) */
+        uint8_t f[4 + 32 + 1] = {0xF0, 0x7D, 0x42, 0x51};
+        uint32_t k;
+        bench_req = 0;
+        for (k = 0; k < 16u; k++) {
+            uint32_t best = 0xFFFFFFFFu, r;
+            for (r = 0; r < 5u; r++) {       /* the least of five: an interrupt's time is not the operation's */
+                uint32_t t = bench(k);
+                if (t < best)
+                    best = t;
+            }
+            f[4u + 2u * k] = (uint8_t)((best >> 7) & 0x7Fu);
+            f[5u + 2u * k] = (uint8_t)(best & 0x7Fu);
+        }
+        f[36] = 0xF7;
+        plat_sysex_send(f, sizeof f);
+    }
+#endif
     if (stats_req) {                         /* the load, for a script: F0 7D 42 4C, CPU %, overruns, voices, strips drawn a second, F7 */
         uint8_t f[9] = {0xF0, 0x7D, 0x42, 0x4C, 0, 0, 0, 0, 0xF7};
         stats_req = 0;

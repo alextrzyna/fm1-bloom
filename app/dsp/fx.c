@@ -104,9 +104,9 @@ static inline float lfo(float *ph, float inc)            /* -1..1, a sine's shap
     return t * (2.0f - fm_fabsf(t));
 }
 
-static inline float echo_read(float d)
+static inline float echo_read(float d, uint32_t dw)
 {
-    uint32_t di = (uint32_t)(int32_t)d, r = (f.dw - di) & (FX_ECHO - 1u);
+    uint32_t di = (uint32_t)(int32_t)d, r = (dw - di) & (FX_ECHO - 1u);
     float a = (float)f.dl[r], b = (float)f.dl[(r - 1u) & (FX_ECHO - 1u)];
     return (a + (d - (float)di) * (b - a)) * (1.0f / 8192.0f);
 }
@@ -152,6 +152,13 @@ void fx_render(const float *in, const float *dry, const float *dryr, const float
     const float winc = 1.0f / FS * (0.2f + 3.0f * f.fract * f.fract);      /* how often the taps wander */
     const int pitched = f.fract > 0.5f;
     const float fb = f.fb, damp = f.frozen ? 1.0f : f.damp;
+    /* what every sample moves, in registers for the block (in f, each was read from memory and written back a sample:
+     * a store into f's own delay lines might have changed it, for all the compiler knows) */
+    float camt = f.camt, eamt = f.eamt, tm = f.time, wet = f.wet, dlp = f.dlp;
+    const float camt_t = f.camt_t, eamt_t = f.eamt_t, time_t = f.time_t, wet_t = f.wet_t;
+    uint32_t cw = f.cw, dw = f.dw;
+    uint32_t es_hold;
+    const int frozen = f.frozen;
     if (esend)
         for (i = 0; i < n; i++)
             es_pk = fm_maxf(es_pk, esend[i] < 0.0f ? -esend[i] : esend[i]);
@@ -159,6 +166,7 @@ void fx_render(const float *in, const float *dry, const float *dryr, const float
         f.es_hold = 2400u;                                /* (some 14 s of 256-sample blocks: the repeats out) */
     else if (f.es_hold)
         f.es_hold--;
+    es_hold = f.es_hold;
     /* what is silent is not computed: the room when nothing goes in and nothing is left in it, the chorus at none,
      * and the delay unfractured reads its two taps where they stand (no wandering to work out) */
     for (i = 0; i < n; i++) {
@@ -171,37 +179,43 @@ void fx_render(const float *in, const float *dry, const float *dryr, const float
     for (i = 0; i < n; i++) {
         float x = in[i], a, b, m, s, y[NL];
         /* chorus: two taps that drift against each other */
-        f.camt += 0.001f * (f.camt_t - f.camt);
-        f.cho[f.cw & (FX_CHO - 1u)] = x;
+        camt += 0.001f * (camt_t - camt);
+        f.cho[cw & (FX_CHO - 1u)] = x;
         if (!cho) {
             a = b = x;
         } else {
             float d0 = 530.0f + 170.0f * lfo(&f.cph[0], 0.33f / FS), d1 = 530.0f + 170.0f * lfo(&f.cph[1], 0.41f / FS);
             uint32_t i0 = (uint32_t)(int32_t)d0, i1 = (uint32_t)(int32_t)d1;
-            float p0 = f.cho[(f.cw - i0) & (FX_CHO - 1u)], p1 = f.cho[(f.cw - i1) & (FX_CHO - 1u)];
-            p0 += (d0 - (float)i0) * (f.cho[(f.cw - i0 - 1u) & (FX_CHO - 1u)] - p0);
-            p1 += (d1 - (float)i1) * (f.cho[(f.cw - i1 - 1u) & (FX_CHO - 1u)] - p1);
-            a = x + f.camt * (0.6f * p0 - 0.4f * x);
-            b = x + f.camt * (0.6f * p1 - 0.4f * x);
+            float p0 = f.cho[(cw - i0) & (FX_CHO - 1u)], p1 = f.cho[(cw - i1) & (FX_CHO - 1u)];
+            p0 += (d0 - (float)i0) * (f.cho[(cw - i0 - 1u) & (FX_CHO - 1u)] - p0);
+            p1 += (d1 - (float)i1) * (f.cho[(cw - i1 - 1u) & (FX_CHO - 1u)] - p1);
+            a = x + camt * (0.6f * p0 - 0.4f * x);
+            b = x + camt * (0.6f * p1 - 0.4f * x);
         }
-        f.cw++;
+        cw++;
         /* fracture */
-        f.eamt += 0.001f * (f.eamt_t - f.eamt);
-        f.time += 0.0004f * (f.time_t - f.time);
-        if (f.eamt > 0.0005f || f.eamt_t > 0.0f || f.es_hold) {
-            float ea = echo_read(plain ? fm_maxf(2.0f, f.time) : tap_delay(0, winc, pitched));
-            float eb = echo_read(plain ? fm_maxf(2.0f, f.time * (2.0f / 3.0f)) : tap_delay(1, winc * 0.83f, pitched));
-            float w;
-            f.dlp += 0.5f * (0.5f * (ea + eb) - f.dlp);   /* each repeat a little darker */
-            w = fm_clampf((0.5f * (a + b) * f.eamt + (esend ? esend[i] : 0.0f) + fb * f.dlp) * 8192.0f, -32767.0f, 32767.0f);
-            f.dl[f.dw & (FX_ECHO - 1u)] = (int16_t)w;
-            f.dw++;
+        eamt += 0.001f * (eamt_t - eamt);
+        tm += 0.0004f * (time_t - tm);
+        if (eamt > 0.0005f || eamt_t > 0.0f || es_hold) {
+            float ea, eb, w;
+            if (plain) {
+                ea = echo_read(fm_maxf(2.0f, tm), dw);
+                eb = echo_read(fm_maxf(2.0f, tm * (2.0f / 3.0f)), dw);
+            } else {
+                f.time = tm;                              /* (tap_delay reads it there) */
+                ea = echo_read(tap_delay(0, winc, pitched), dw);
+                eb = echo_read(tap_delay(1, winc * 0.83f, pitched), dw);
+            }
+            dlp += 0.5f * (0.5f * (ea + eb) - dlp);   /* each repeat a little darker */
+            w = fm_clampf((0.5f * (a + b) * eamt + (esend ? esend[i] : 0.0f) + fb * dlp) * 8192.0f, -32767.0f, 32767.0f);
+            f.dl[dw & (FX_ECHO - 1u)] = (int16_t)w;
+            dw++;
             a += ea;
             b += eb;
         }
         /* the room */
-        f.wet += 0.001f * (f.wet_t - f.wet);
-        m = f.frozen ? 0.0f : 0.5f * (a + b) * f.wet + send[i];
+        wet += 0.001f * (wet_t - wet);
+        m = frozen ? 0.0f : 0.5f * (a + b) * wet + send[i];
         a += dry[i];
         b += dryr[i];
         if (!room) {
@@ -225,7 +239,7 @@ void fx_render(const float *in, const float *dry, const float *dryr, const float
         }
         s *= 2.0f / (float)NL;
         for (k = 0; k < NL; k++) {                        /* each line takes the others' sum less its own (lossless) */
-            f.line[k][f.li[k]] = (y[k] - s) * (f.frozen ? 1.0f : f.g[k]) + m * 0.35f + 1e-18f;
+            f.line[k][f.li[k]] = (y[k] - s) * (frozen ? 1.0f : f.g[k]) + m * 0.35f + 1e-18f;
             if (++f.li[k] >= LEN[k])
                 f.li[k] = 0u;
         }
@@ -236,6 +250,13 @@ void fx_render(const float *in, const float *dry, const float *dryr, const float
             r[i] = b + wr;
         }
     }
+    f.camt = camt;
+    f.eamt = eamt;
+    f.time = tm;
+    f.wet = wet;
+    f.dlp = dlp;
+    f.cw = cw;
+    f.dw = dw;
     if (room)
         f.room_quiet = room_pk < 1e-6f && in_pk <= 1e-6f ? f.room_quiet + 1u : 0u;
     for (k = 0; k < NL; k++)

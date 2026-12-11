@@ -3,13 +3,15 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy"]
 # ///
-"""TAPE's reels: samples/reels.json -> reels.inc (8-bit mu-law at a third of the output's rate, with slice starts).
+"""TAPE's reels: samples/reels.json -> reels.inc (8-bit mu-law at a third of the output's rate, packed without loss by tapepack.py, with slice starts).
 
 reels.json: [{"name": "COUNT", "file": "count.wav", "slices": "auto" | [seconds, ...], "max": 16, "gain_db": 0}, ...]
 "auto" cuts where the sound starts again after a pause (words, phrases). Every reel is normalised."""
 import json, os, subprocess, sys
 import numpy as np
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tapepack
 RATE = 44117.6 / 3
 
 
@@ -60,15 +62,14 @@ def main():
     blob = np.concatenate(data)
     with open(os.path.join(HERE, "reels.inc"), "w") as f:
         f.write("/* made by tools/reels.py from samples/reels.json: do not edit */\n")
-        f.write("static const uint8_t TAPE_DATA[%d] = {\n" % len(blob))
-        for i in range(0, len(blob), 32):
-            f.write(",".join(str(int(b)) for b in blob[i:i + 32]) + ",\n")
-        f.write("};\nstatic const uint32_t TAPE_SLICE[] = {%s};\n" % ", ".join(str(s) for s in slices))
+        text, packed = tapepack.c_text(bytes(int(b) for b in blob))   # (packed without loss: tools/tapepack.py)
+        f.write(text)
+        f.write("static const uint32_t TAPE_SLICE[] = {%s};\n" % ", ".join(str(s) for s in slices))
         f.write("static const reel_t REELS[] = {\n")
         for name, a, n, ns, first in rows:
             f.write('    {"%s", %d, %d, %d, %d},\n' % (name, a, n, ns, first))
         f.write("};\n")
-    print("%d reels, %.1f s, %d B" % (len(rows), len(blob) / RATE, len(blob)), file=sys.stderr)
+    print("%d reels, %.1f s, %d B packed into %d" % (len(rows), len(blob) / RATE, len(blob), packed), file=sys.stderr)
 
 
 main()

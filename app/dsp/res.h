@@ -11,6 +11,7 @@
 #pragma once
 #include <stdint.h>
 
+/* #define BLOOM_PROF 1 */          /* a measuring build: the render's parts timed (app.c, CC 118) */
 #define RES_NV 8u                  /* voices */
 #define RES_POOL 3072u             /* floats of delay memory a voice */
 #define RES_TOTAL ((RES_NV + 1u) * RES_POOL)   /* res_init's pool: the voices' and the body's */

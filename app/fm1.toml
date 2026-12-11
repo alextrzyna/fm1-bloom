@@ -6,6 +6,12 @@ usb_manufacturer = "BLOOM"
 usb_product = "BLOOM FM-1"
 cpu2 = true
 cpu2_fallback = true
+ram_layout = "packed"
+ir_pass = "tools/ir_same.py"
+stack_check = true
+stack_bounds = ["at2=2"]
+main_stack = 8192
+unity_opt = "z"
 o2 = ["dsp/res.c", "dsp/fx.c", "dsp/tape.c"]
 words = "words.tsv"
 licence = "MPL-2.0"

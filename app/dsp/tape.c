@@ -4,21 +4,90 @@
 
 typedef struct {
     const char *name;
-    uint32_t at, len;              /* in TAPE_DATA */
+    uint32_t at, len;              /* in the reels' samples */
     uint8_t nslice, first;         /* its slices: TAPE_SLICE[first ..], starts within the reel; the last ends at len */
 } reel_t;
-#include "../reels.inc"            /* TAPE_DATA, TAPE_SLICE, REELS (tools/reels.py) */
+#include "../reels.inc"            /* TAPE_PACK and its blocks' places, TAPE_SLICE, REELS (tools/reels.py) */
 #define NREEL (sizeof REELS / sizeof REELS[0])
 
 #define NTV 4u
 typedef struct {
-    const uint8_t *d;
+    uint32_t at;                   /* the slice's start, in the reels' samples */
     uint32_t pos, inc, end;        /* 20.12, from the slice's start; end in samples */
     float lp, env, lv, gl, gr, gc, ge, k;
     uint8_t on, held, rev, oneshot, deck, note, clean;
     uint32_t age;
 } tv_t;
 static tv_t tv[NTV];
+
+/* The reels are packed (tools/tapepack.py: a quarter smaller, nothing lost). A voice keeps the two blocks it is
+ * reading unpacked: the one under its place and, at a block's edge, its neighbour, forwards or backwards. */
+#define TB 256u                    /* samples a block */
+#define TB_NONE 0xFFFFFFFFu
+typedef struct {
+    uint32_t blk[2];
+    uint8_t last;                  /* the one read last: the other is given up for a new block */
+    uint8_t s[2][TB];              /* mu-law, as before the packing */
+} tblock_t;
+static tblock_t tb[NTV];
+
+static inline uint32_t tape_bits(const uint8_t *p, uint32_t bp)   /* the 32 bits from bit bp on */
+{
+    const uint8_t *q = p + (bp >> 3);
+    const uint32_t sh = bp & 7u, w = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) | ((uint32_t)q[2] << 8) | q[3];
+    return sh ? (w << sh) | ((uint32_t)q[4] >> (8u - sh)) : w;
+}
+
+static void tape_unpack(uint32_t blk, uint8_t *out)
+{
+    const uint8_t *p;
+    uint32_t bp = 0, i, k, pr;
+    int32_t x1 = 0, x2 = 0;                               /* the two samples before, as plain numbers */
+    if (blk >= sizeof TAPE_OFF / sizeof TAPE_OFF[0]) {
+        for (i = 0; i < TB; i++)
+            out[i] = 0xFFu;
+        return;
+    }
+    p = TAPE_PACK + TAPE_BASE[blk >> 4] + TAPE_OFF[blk];
+    pr = (uint32_t)p[0] >> 3;
+    k = p[0] & 7u;
+    p++;
+    for (i = 0; i < TB; i++) {
+        uint32_t w = tape_bits(p, bp), n = ~w ? (uint32_t)__builtin_clz(~w) : 32u, z, a, e, m;
+        int32_t g, o, lin;
+        if (n < 24u) {                                    /* n ones and a zero, then k bits */
+            z = (n << k) | (k ? (w << (n + 1u)) >> (32u - k) : 0u);
+            bp += n + 1u + k;
+        } else {                                          /* 24 ones: the code whole, in 9 bits */
+            z = tape_bits(p, bp + 24u) >> 23;
+            bp += 33u;
+        }
+        g = pr == 0u ? x1 : pr == 1u ? 2 * x1 - x2 : pr == 2u ? (15 * x1 - 7 * x2) >> 3 : 0;
+        a = (uint32_t)(g < 0 ? -g : g);                   /* the guess's place among mu-law's steps */
+        a = (a > 32124u ? 32124u : a) + 0x84u;
+        e = 24u - (uint32_t)__builtin_clz(a);
+        m = (e << 4) | ((a >> (e + 3u)) & 15u);
+        o = (g >= 0 ? 128 + (int32_t)m : 127 - (int32_t)m) + ((z & 1u) ? -(int32_t)((z + 1u) >> 1) : (int32_t)(z >> 1));
+        m = (uint32_t)(o >= 128 ? o - 128 : 127 - o) & 127u;
+        lin = (int32_t)((((m & 15u) << 3) + 0x84u) << (m >> 4)) - 0x84;
+        out[i] = (uint8_t)~(o >= 128 ? m : 0x80u | m);
+        x2 = x1;
+        x1 = o >= 128 ? lin : -lin;
+    }
+}
+
+static inline uint8_t tape_at(tblock_t *c, uint32_t j)    /* sample j of the reels */
+{
+    const uint32_t b = j >> 8;
+    uint32_t w = c->blk[0] == b ? 0u : c->blk[1] == b ? 1u : 2u;
+    if (w == 2u) {
+        w = c->last ^ 1u;
+        tape_unpack(b, c->s[w]);
+        c->blk[w] = b;
+    }
+    c->last = (uint8_t)w;
+    return c->s[w][j & (TB - 1u)];
+}
 static uint8_t set[TAPE_DECKS][TP_N];
 static float ulaw[256];
 static uint32_t ages;
@@ -86,7 +155,9 @@ void tape_note_on(uint32_t deck, uint32_t note, uint32_t vel)
     a = TAPE_SLICE[r->first + sl];
     /* to the slice's end (ONESHOT: the word, whatever the key does), or on through the reel while the key is held */
     b = s[TP_ONESHOT] >= 64u && sl + 1u < r->nslice ? TAPE_SLICE[r->first + sl + 1u] : r->len;
-    v->d = TAPE_DATA + r->at + a;
+    v->at = r->at + a;
+    tb[best].blk[0] = tb[best].blk[1] = TB_NONE;
+    tb[best].last = 0;
     v->end = b - a - 1u;
     if (v->end > 0xFFFFEu)
         v->end = 0xFFFFEu;
@@ -155,7 +226,8 @@ void tape_render(res_bus_t *bus, uint32_t n)
     uint32_t i, k;
     for (k = 0; k < NTV; k++) {
         tv_t *v = &tv[k];
-        const uint8_t *d = v->d;
+        tblock_t *const c = &tb[k];
+        const uint32_t at = v->at;
         uint32_t pos = v->pos;
         const uint32_t inc = v->inc, end = v->end;
         float lp = v->lp, env = v->env;
@@ -172,11 +244,11 @@ void tape_render(res_bus_t *bus, uint32_t n)
             }
             left = end - ip;
             if (v->rev) {
-                a = ulaw[d[end - ip]];
-                b = ulaw[d[end - ip - 1u]];
+                a = ulaw[tape_at(c, at + end - ip)];
+                b = ulaw[tape_at(c, at + end - ip - 1u)];
             } else {
-                a = ulaw[d[ip]];
-                b = ulaw[d[ip + 1u]];
+                a = ulaw[tape_at(c, at + ip)];
+                b = ulaw[tape_at(c, at + ip + 1u)];
             }
             x = a + fr * (b - a);
             lp += kk * (x - lp);

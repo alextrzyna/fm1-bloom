@@ -5,6 +5,10 @@ cd "$(dirname "$0")/.."
 mkdir -p build/host
 cc -O2 -ffp-contract=off -Wall -Wextra -I../base/include -Idsp tests/res_test.c dsp/res.c dsp/fx.c dsp/tape.c -lm -o build/host/res_test
 build/host/res_test
+# the packed reels: the firmware's unpacker against the packer's own, over every sample
+python3 tools/tapepack.py --unpack reels.inc build/host/reels.bin
+cc -O2 -Wall -I../base/include -Idsp tests/tape_pack.c -o build/host/tape_pack
+build/host/tape_pack build/host/reels.bin
 PY=python3; [ -x ../base/.venv/bin/python ] && PY=../base/.venv/bin/python
 "$PY" ../base/tools/build.py . --host >/dev/null 2>&1
 # the app in the simulator: a script's last line, and no expectation failed

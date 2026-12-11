@@ -857,6 +857,9 @@ static void drum_start(const uint8_t *p, uint32_t slot, uint32_t note, uint32_t 
         }
 }
 
+#ifdef BLOOM_PROF
+uint32_t res_prof[4];               /* ticks in the first half's strings, gongs and bowls */
+#endif
 static float part_pk[2][RES_PARTS];                     /* each part's loudest voice this block, a row a half (a core) */
 
 static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, uint32_t half, uint32_t sel)
@@ -1243,8 +1246,19 @@ void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half)   /* the voices 
             continue;
         for (s = 0; s < n; s++)
             t[s] = 0.0f;
+#ifdef BLOOM_PROF
+        {
+            extern uint32_t plat_ticks24(void);
+            const uint32_t t0_ = plat_ticks24();
+            pk = v->model == RES_STRING ? string_render(v, t, n)
+                 : v->model == RES_GONG ? gong_render(v, t, n) : bowl_render(v, t, n);
+            if (!(half & 1u))
+                res_prof[v->model == RES_STRING ? 0 : v->model == RES_GONG ? 1 : 2] += plat_ticks24() - t0_;
+        }
+#else
         pk = v->model == RES_STRING ? string_render(v, t, n)
              : v->model == RES_GONG ? gong_render(v, t, n) : bowl_render(v, t, n);
+#endif
         if (pk * v->gain > part_pk[half & 1u][v->kit ? RES_KITPART : v->part])
             part_pk[half & 1u][v->kit ? RES_KITPART : v->part] = pk * v->gain;
         if (col[v->kit ? RES_KITPART : v->part].on)
