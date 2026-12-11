@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 (beta)
+
+- **Fixed: clicks while playing over MIDI.** Since 0.3 a program change on MIDI channel 1 made the project save
+  itself three seconds later, and a save stops the sound for about 14 ms. The project now saves itself only into
+  silence (the sequencer stopped, no key held, the sound died away), and a program change from MIDI no longer asks
+  for a save.
+
 ## 0.4 (beta)
 
 - **Every part on the screen.** When the sequencer plays or MIDI drives more than one part, the plate becomes five

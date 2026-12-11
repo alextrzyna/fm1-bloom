@@ -1576,9 +1576,13 @@ static void input(void)
     if (midi_pc) {                           /* a program change on channel 1: track 1's sound */
         uint32_t n = midi_pc - 1u;
         midi_pc = 0;
-        if (TRK == 0u)
+        if (TRK == 0u) {                     /* (MIDI's choice is not the project's: it does not ask for a save) */
+            const uint8_t was = sq_sdirty;
+            const uint32_t t = ui.auto_t;
             select_patch(n);
-        else {
+            sq_sdirty = was;
+            ui.auto_t = t;
+        } else {
             sq.patch[0] = (uint8_t)(n % NPATCH);
             ev_push(AEV_PATCH, sq.patch[0], 0);
             ui.rows |= 1u;
@@ -2316,8 +2320,9 @@ void app_frame(void)
         f[7] = (uint8_t)(draws_sec > 127u ? 127u : draws_sec);   /* strips of the plate drawn in the last second */
         plat_sysex_send(f, sizeof f);
     }
-    /* the project saves itself: stopped, no key down, three seconds after the last change (the sounds wait for SAVE) */
-    if (sq_on || ui.keys)
+    /* the project saves itself: stopped, no key down, silent, three seconds after the last change (the sounds wait for SAVE) */
+    /* (a write to the flash stops the sound for some milliseconds: never under a note, MIDI's or a tail's either) */
+    if (sq_on || ui.keys || fx_level() > 0.01f)       /* (40 dB down: a tail that far gone hides the gap) */
         ui.auto_t = now;
     else if ((sq_pdirty || sq_sdirty) && now - ui.auto_t >= 3000u) {
         if (sq_write())

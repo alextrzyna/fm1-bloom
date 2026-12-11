@@ -1,0 +1,26 @@
+# the project saves itself only into silence, and MIDI's program changes are not the project's
+wait 2800
+expect store_tries 0
+expect unsaved 0
+# a program change on channel 1 while a note rings: the panel follows, nothing is written, nothing waits to be
+midi C0 05 00
+midi 90 3C 64
+wait 5000
+expect unsaved 0
+expect store_tries 0
+midi 80 3C 00
+# the track's sound changed on the panel while another part plays over MIDI: it waits for quiet
+midi 91 30 64
+turn PRESET 1
+wait 1200
+midi 91 34 64
+wait 1200
+midi 91 37 64
+wait 1200
+expect unsaved 1
+expect store_tries 0
+midi 81 30 00
+midi 81 34 00
+midi 81 37 00
+wait 15000
+expect unsaved 0

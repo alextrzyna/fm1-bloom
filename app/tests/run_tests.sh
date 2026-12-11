@@ -7,14 +7,17 @@ cc -O2 -ffp-contract=off -Wall -Wextra -I../base/include -Idsp tests/res_test.c 
 build/host/res_test
 PY=python3; [ -x ../base/.venv/bin/python ] && PY=../base/.venv/bin/python
 "$PY" ../base/tools/build.py . --host >/dev/null 2>&1
-build/host/bloom_host tests/basic.txt build/host | tail -1
-mkdir -p build/host/play
-build/host/bloom_host tests/play.txt build/host/play | tail -1
+# the app in the simulator: a script's last line, and no expectation failed
+run() {
+    mkdir -p "$2"
+    build/host/bloom_host "tests/$1.txt" "$2" > "$2/log.txt" || true
+    tail -1 "$2/log.txt"
+    if grep -q FAIL "$2/log.txt"; then grep FAIL "$2/log.txt"; exit 1; fi
+}
+run basic build/host
+run play build/host/play
 python3 tests/play_check.py build/host/play
-mkdir -p build/host/seq
-build/host/bloom_host tests/seq.txt build/host/seq | tail -1
+run seq build/host/seq
 python3 tests/seq_check.py build/host/seq
-mkdir -p build/host/view
-build/host/bloom_host tests/view.txt build/host/view > build/host/view/log.txt || true
-tail -1 build/host/view/log.txt
-! grep -q FAIL build/host/view/log.txt
+run view build/host/view
+run quiet build/host/quiet

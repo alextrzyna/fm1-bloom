@@ -192,7 +192,8 @@ shows which, before the pattern's letter (2A is project 2, pattern A). The seque
 on the project that was open.
 
 **Saving.** A project saves itself: three seconds after you stop, or after your last change while stopped, with no
-key held. SAVE lights while there is something not yet saved, and saves at once when pressed (stop first: BLOOM
+key held and once the sound has died away (a save stops the sound for a moment, so it waits for silence; a long
+gong can keep it waiting several seconds, and notes arriving over MIDI keep it waiting too). SAVE lights while there is something not yet saved, and saves at once when pressed (stop first: BLOOM
 does not save while it plays). Opening another project saves the one you leave. Changes to the sounds themselves
 are not saved by themselves: they wait for SAVE, as before.
 

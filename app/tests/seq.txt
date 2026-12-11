@@ -317,7 +317,7 @@ expect playing 0
 tapkey w2
 expect steps 1
 expect unsaved 1
-wait 3600
+wait 9000
 expect unsaved 0
 reboot
 wait 2800
@@ -425,7 +425,7 @@ expect song 1
 tap PLAY
 wait 200
 # the song is the project's: there after a power cycle
-wait 3600
+wait 9000
 expect unsaved 0
 reboot
 wait 2800
@@ -503,7 +503,8 @@ turn ALGO 3
 turn K3 -4
 wait 100
 expect length 12
-wait 3600
+# (what was just played rings on: the save waits for it to die away)
+wait 9000
 expect unsaved 0
 expect oldsave 0
 reboot
