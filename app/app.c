@@ -1412,6 +1412,28 @@ static void speak_screen(uint32_t flags, uint32_t quiet)   /* the whole screen (
     if (!ann_on())
         return;
     t[0] = 0;
+    if (ui.seqv && !ui.song && ui.st_key != 255u && ui.lockpg) {   /* a held step's lock page: the step, its four, how many locks */
+        text_cat(t, "LOCK STEP ");
+        int_text((int32_t)ui.st_idx + 1, n);
+        text_cat(t, n);
+        text_cat(t, ". ");
+        for (k = 0; k < 4u; k++) {
+            char v[40];
+            knob_text(k, v);
+            if (v[0]) {
+                text_cat(t, v);
+                text_cat(t, ". ");
+            }
+        }
+        int_text((int32_t)sq.locks[sq_patn % SQ_PATS].n, n);
+        text_cat(t, n);
+        text_cat(t, " OF 128 LOCKS.");
+        if (quiet)
+            ann_later(t, flags, quiet, plat_ms());
+        else
+            ann_say(t, 0, flags);
+        return;
+    }
     if (ui.seqv && ui.song) {
         text_cat(t, "SONG. SLOT ");
         int_text((int32_t)ui.scur + 1, n);
@@ -1745,6 +1767,39 @@ static uint32_t lock_base(uint32_t what)     /* what the step plays with while i
     return (uint32_t)p[what == LK_SPACE ? R_SPACE : R_ECHO] * 127u / 99u;
 }
 
+static int lock_text(uint32_t k, char *name, char *val)   /* knob k of the lock page: its name and value; 1 locked, 0 the track's, -1 no such knob */
+{
+    const int what = lock_at(ui.lockpg, k);
+    const uint32_t m = lock_patch()[R_MODEL] % RES_MODELS;
+    int v;
+    name[0] = val[0] = 0;
+    if (what < 0)
+        return -1;
+    v = lk_get(sq_patn % SQ_PATS, TRK, ui.st_idx, TRK == SQ_KIT ? ui.lane : 0u, (uint32_t)what);
+    text_cat(name, what == LK_PAN ? "PAN" : what == LK_SPACE ? "SPACE" : what == LK_ECHO ? "ECHO" : TRK == SQ_TAPE ? KNOB_NAME[RES_TAPE][1 + what] : KNOB_NAME[m][what]);
+    {
+        const int32_t x = v < 0 ? (int32_t)lock_base((uint32_t)what) : v;
+        if (what == LK_PAN && x == 64)
+            text_cat(val, "MID");
+        else if (what == LK_PAN) {
+            val[0] = x < 64 ? 'L' : 'R';
+            int_text(x < 64 ? 64 - x : x - 64, val + 1);
+        } else
+            int_text(x, val);
+    }
+    return v >= 0;
+}
+
+static int32_t lock_bar(uint32_t k)          /* its value as a bar of 48 */
+{
+    const int what = lock_at(ui.lockpg, k);
+    int v;
+    if (what < 0)
+        return 0;
+    v = lk_get(sq_patn % SQ_PATS, TRK, ui.st_idx, TRK == SQ_KIT ? ui.lane : 0u, (uint32_t)what);
+    return (v < 0 ? (int32_t)lock_base((uint32_t)what) : v) * 48 / (what >= LK_PAN ? 127 : 99);
+}
+
 static void lock_knob(uint32_t k, int32_t e) /* a knob of a lock page: the lock made or changed; with GLO held, removed */
 {
     const uint32_t pat = sq_patn % SQ_PATS, lane = TRK == SQ_KIT ? ui.lane : 0u;
@@ -1864,6 +1919,13 @@ static void knob_text(uint32_t k, char *t)   /* knob k's name and value, as the 
             text_cat(n, MODE[sq.song_mode % SONG_MODES]);
         else
             int_text(arp_bpm, n);
+    } else if (ui.seqv && ui.st_key != 255u && ui.lockpg) {   /* the held step's locks: "DECAY 82 LOCKED", or the track's value */
+        const int locked = lock_text(k, t, n);
+        if (locked < 0)
+            return;
+        text_cat(t, " ");
+        if (locked)
+            text_cat(n, " LOCKED");
     } else if (ui.seqv && ui.st_key != 255u) {      /* the held step's */
         static const char *const NAME[4] = {"NOTE ", "VELOCITY ", "LENGTH ", "CHANCE "};
         const sq_step_t *s = step_at(ui.st_idx);
@@ -2676,6 +2738,8 @@ static void draw_row(uint32_t t)
             cv_rect(x, 12, SQ_CELL_W - 2, 5, soft);
         if (mine && s->miss)                             /* a step that may stay silent: a notch */
             cv_rect(x + SQ_CELL_W - 6, 2, 4, 4, C_BLACK);
+        if (any && lk_step_count(p, t, row_step(t, i)))  /* a step with locks: a dot */
+            cv_rect(x + 2, 12, 3, 3, C_BLACK);
     }
     if (!kit)                                            /* a note longer than its step: a line as far as it lasts */
         for (i = 0; i < 16u; i++) {
@@ -2795,6 +2859,19 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
     for (k = 0; k < 4u; k++) {
         int32_t x = 6 + (int32_t)k * 59, bar;
         const felucca_font_t *f = &FONT_B;
+        if (held && ui.lockpg) {             /* a lock page: a locked value bright, the track's own dim */
+            char nm[12];
+            const int locked = lock_text(k, nm, t);
+            if (locked < 0)
+                continue;
+            cv_text(x, 6, &FONT_XS, nm, locked ? C_WHITE : C_GRAY);
+            cv_text(x, 20, &FONT_B, t, locked ? C_WHITE : C_DIM);
+            cv_rect(x, 42, 48, 3, C_LINE);
+            cv_rect(x, 42, lock_bar(k), 3, locked ? hi : C_DIM);
+            if (locked)                      /* and a mark over it, as on its step */
+                cv_rect(x + 45, 8, 3, 3, hi);
+            continue;
+        }
         if (mixp) {
             const uint32_t v = sq.mix[k][TRK];
             mix_text(k, t);
@@ -2835,7 +2912,7 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
         text_cat(t, "REC  KEYS PLAY");
     else {
         char n[8];
-        text_cat(t, mixp ? "MIX  STEPS" : held ? "STEP " : TRK == SQ_KIT ? DRUM_NAME[ui.lane % 12u] : "STEPS");
+        text_cat(t, mixp ? "MIX  STEPS" : held && ui.lockpg ? "LOCK STEP" : held ? "STEP " : TRK == SQ_KIT ? DRUM_NAME[ui.lane % 12u] : "STEPS");
         text_cat(t, " ");
         int_text(held ? (int32_t)ui.st_idx + 1 : (int32_t)ui.pg * 16 + 1, n);
         text_cat(t, n);
@@ -2845,11 +2922,14 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
             text_cat(t, n);
         }
     }
-    cv_text(6, 51, &FONT_XS, t, sq_rec ? C_REC : mid);
-    int_text((int32_t)voices_now, t);
-    text_cat(t, "V  ");
-    {
+    cv_text(6, 51, &FONT_XS, t, sq_rec ? C_REC : held && ui.lockpg ? C_WHITE : mid);
+    if (held && ui.lockpg) {                             /* how many of the pattern's locks are used */
+        int_text((int32_t)sq.locks[pn].n, t);
+        text_cat(t, " OF 128");
+    } else {
         char c2[8];
+        int_text((int32_t)voices_now, t);
+        text_cat(t, "V  ");
         int_text((int32_t)plat_cpu_pct(), c2);
         text_cat(t, c2);
         text_cat(t, "%");

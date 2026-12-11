@@ -621,6 +621,7 @@ key w13 up
 wait 100
 expect locks 128
 # one more step: nothing is added, and nothing is lost
+listen
 key w14 down 100
 wait 100
 tap EDIT
@@ -651,6 +652,7 @@ turn K3 1
 wait 30
 turn K4 1
 wait 30
+said LOCKS FULL
 expect steplocks 0
 expect locks 128
 key w14 up

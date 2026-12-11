@@ -1,0 +1,37 @@
+# what is shown and said of locks: the held step's lock page names the step and says which values are locked; a
+# locked step has a dot on its row, on the chosen track and on the others (tests/locks_view_check.py)
+master 4096
+wait 2800
+listen
+tap SEQ
+wait 100
+turn ALGO 3
+wait 60
+expect track 4
+tapkey w0
+tapkey w4
+wait 400
+shot view_before.png
+key w4 down 100
+wait 100
+tap EDIT
+wait 600
+said LOCK STEP 5. DECAY 55. BRIGHT 40. PLUCK 90. TENSION 40. 0 OF 128 LOCKS.
+turn K1 3
+wait 800
+said DECAY 58 LOCKED
+shot view_lock.png
+# the second page: nothing of it is locked
+tap EDIT
+wait 600
+said LOCK STEP 5. BUZZ 0. STIFF 30. BODY 0. 1 OF 128 LOCKS.
+tap EDIT
+wait 300
+key w4 up
+wait 400
+expect locks 1
+shot view_after.png
+# another track chosen: the dot is still on track 4's row
+turn ALGO -1
+wait 400
+shot view_other.png
