@@ -32,4 +32,28 @@ e = [x - y for x, y in zip(c, a)]     # what the delay adds: the two are otherwi
 first, between, second = rms(e, t(0.6), t(0.9)), rms(e, t(1.25), t(1.45)), rms(e, t(1.65), t(1.85))
 print("locks: the delay, after the locked step %.0f, after the unlocked one %.0f, the second time round %.0f" % (first, between, second))
 bad += first < 1000 or second < 1000 or between > 0.5 * first
+
+# the kit (tests/locks_kit_a.txt, _b): the ninth step's kick locked to no FALL and to the left; the hat on that step
+# stays where it was. On the right the kick is gone and the hat (what a second difference leaves: above 7 kHz) is not
+def right(p):
+    w = wave.open(p); n = w.getnframes(); x = struct.unpack("<%dh" % (2 * n), w.readframes(n))
+    return x[1::2][next(i for i in range(n) if abs(x[2 * i] + x[2 * i + 1]) > 200):]
+
+a, _ = load(d + "/kit_a.wav"); b, _ = load(d + "/kit_b.wav")
+ar, br = right(d + "/kit_a.wav"), right(d + "/kit_b.wav")
+same = a[:t(0.95)] == b[:t(0.95)]
+hp = lambda x, s, e_: [x[i] - 2 * x[i - 1] + x[i - 2] for i in range(t(s), t(e_))]
+kick = rms(br, t(1.0), t(1.3)) / rms(ar, t(1.0), t(1.3))
+hat = rms(hp(br, 1.0, 1.15), 0, 1 << 30) / rms(hp(ar, 1.0, 1.15), 0, 1 << 30)
+print("locks: the kit before the locked step %s; on the right the locked step is %.2f of what it was, its hat %.2f" % ("the same" if same else "DIFFERENT", kick, hat))
+bad += (not same) or kick > 0.5 or not 0.5 < hat < 2.0   # (a lock that missed: 1.0; one that took the hat too: a hat near 0)
+
+# the tape (tests/locks_tape_a.txt, _b): the ninth step's slice locked to play backwards; the next step is as it was
+a, _ = load(d + "/tape_a.wav"); b, _ = load(d + "/tape_b.wav")
+same = a[:t(0.95)] == b[:t(0.95)]
+e = [x - y for x, y in zip(b, a)]
+rev = rms(e, t(1.0), t(1.3)) / rms(a, t(1.0), t(1.3))
+nxt = rms(e, t(2.05), t(2.4)) / rms(a, t(2.05), t(2.4))
+print("locks: the tape before the locked step %s; the locked slice differs by %.2f, the next step by %.3f" % ("the same" if same else "DIFFERENT", rev, nxt))
+bad += (not same) or rev < 0.5 or nxt > 0.15   # (the room still holds a little of the slice before it)
 sys.exit(1 if bad else 0)

@@ -123,6 +123,8 @@ void tape_set(uint32_t deck, uint32_t what, uint32_t v)
         set[deck][what] = (uint8_t)(v > 127u ? 127u : v);
 }
 
+uint32_t tape_get(uint32_t deck, uint32_t what) { return deck < TAPE_DECKS && what < TP_N ? set[deck][what] : 0u; }
+
 void tape_note_on(uint32_t deck, uint32_t note, uint32_t vel)
 {
     const uint8_t *s;

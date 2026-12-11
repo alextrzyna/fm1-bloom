@@ -977,13 +977,15 @@ void res_part_note_on_with(uint32_t prt, uint32_t note, uint32_t vel, const res_
     if (prt == RES_KITPART || pp[R_MODEL] == RES_KIT) {   /* the kit: the note's pitch class is the sound */
         uint32_t slot = note % 12u;
         pp = KIT[slot];
+        if (lk && prt == RES_KITPART && lk->sound[R_MODEL] < RES_KIT)
+            pp = lk->sound;                               /* a locked drum of the kit: the drum it brings */
         kit = 1u;
         if (slot == 6u)                                   /* the closed hat stops the open one */
             for (i = 0; i < NDRUM; i++)
                 if (drum[i].active && drum[i].slot == 10u)
                     drum[i].dn = drum[i].dn < 0.995f ? drum[i].dn : 0.995f;
         if (pp[R_MODEL] == RES_DRUM) {
-            drum_start(pp, slot, pp[KIT_NOTE], vel, 1u, 0);
+            drum_start(pp, slot, pp[KIT_NOTE], vel, 1u, lk);
             return;
         }
         note = pp[KIT_NOTE];
@@ -1008,11 +1010,11 @@ void res_part_note_on_with(uint32_t prt, uint32_t note, uint32_t vel, const res_
             pick = i;
         }
     }
-    if (lk && !kit) {                                     /* its patch kept with the voice: the part's may change under it */
+    if (lk) {                                             /* its patch kept with the voice: the part's may change under it */
         voice_t *v = &voice[pick];
         for (i = 0; i < RES_PATCH; i++)
             v->own[i] = pp[i];
-        voice_start(v, v->own, prt, 0u, note, vel);
+        voice_start(v, v->own, prt, kit, note, vel);
         if (lk->pan >= 0)
             v->lk |= 1u, v->lpan = fm_clampf(((float)lk->pan - 64.0f) * (1.0f / 63.0f), -1.0f, 1.0f);
         if (lk->space >= 0)

@@ -1,0 +1,34 @@
+# the tape: the ninth step's slice locked to play backwards; the first step's plays as it did, and the deck is
+# left as it was (tests/locks_check.py: against locks_tape_a, where the lock is cleared again)
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 5
+wait 60
+expect track 6
+tapkey w0
+tapkey w8
+expect steps 2
+key w8 down 100
+wait 100
+tap EDIT
+wait 60
+expect lockpg 1
+turn K3 99
+wait 60
+expect lockv2 99
+wait 1
+wait 60
+key w8 up
+wait 100
+expect steps 2
+expect locks 1
+wait 800
+wav tape_b.wav
+tap PLAY
+wait 2550
+tap PLAY
+wait 800
+wavstop
+expect taperev 0

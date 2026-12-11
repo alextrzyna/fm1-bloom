@@ -1,0 +1,46 @@
+# the kit: a lock is one drum's. A kick and a hat on the first and the ninth step; the ninth step's kick is locked to
+# no FALL and to the left (tests/locks_check.py: against locks_kit_a, where the locks are cleared again, the hat is
+# where it was)
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 4
+wait 60
+expect track 5
+tapkey w0
+tapkey w8
+tapkey b2
+wait 300
+tapkey w0
+tapkey w8
+expect notes 4
+tapkey b0
+wait 300
+key w8 down 100
+wait 100
+tap EDIT
+wait 60
+expect lockpg 1
+turn K4 -120
+wait 60
+expect lockv3 0
+tap ENV
+wait 60
+expect lockpg 3
+turn K1 -120
+wait 60
+expect lockv8 0
+wait 1
+wait 60
+key w8 up
+wait 100
+expect notes 4
+expect locks 2
+wait 800
+wav kit_b.wav
+tap PLAY
+wait 2050
+tap PLAY
+wait 800
+wavstop

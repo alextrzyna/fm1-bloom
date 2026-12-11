@@ -15,6 +15,7 @@ const char *tape_reel_name(uint32_t reel);
 uint32_t tape_slices(uint32_t reel);
 /* a deck's settings, 0..127 each. SPEED: 64 as recorded, a semitone a step. TONE: 127 open. LEVEL: 100 as recorded */
 void tape_set(uint32_t deck, uint32_t what, uint32_t v);
+uint32_t tape_get(uint32_t deck, uint32_t what);     /* a deck's setting, as tape_set put it */
 void tape_note_on(uint32_t deck, uint32_t note, uint32_t vel);   /* decks 0 and 2: note 36 (the panel's: 53, its first key) the first slice */
 void tape_note_off(uint32_t deck, uint32_t note);
 void tape_all_off(void);
