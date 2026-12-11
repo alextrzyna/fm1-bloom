@@ -170,6 +170,17 @@ await turn(K[3], -4); await shot("05-seq-step");
 const knTurned = await hash(0, 178, 240, 222);
 await latch("key", W[8]); await sleep(300);
 check(knHeld !== kn0 && knTurned !== knHeld && (await row(4)) === 4, "a held step shows its own four values, a knob changes one, and the step stays");
+// a lock: EDIT with the step held is its lock page; a knob there locks a value to the step; OCT- takes its locks off
+await latch("key", W[8]); await sleep(150);
+await press("EDIT"); await sleep(700);
+check((await saidText()).startsWith("LOCK STEP 9."), "EDIT with a step held is its lock page", JSON.stringify(await saidText()));
+await turn(K[0], 3); await sleep(700);
+check((await saidText()).endsWith(" LOCKED"), "a knob there locks that value to the step", JSON.stringify(await saidText()));
+await shot("05b-seq-lock");
+await press("OCT-"); await sleep(400);
+check((await saidText()) === "STEP LOCKS CLEARED", "OCT- on the lock page takes the step's locks off", JSON.stringify(await saidText()));
+await latch("key", W[8]); await sleep(300);
+check((await row(4)) === 4 && (await lit(BT.SEQ)), "and the step and the sequencer's view stay");
 await black(2);                                     // the hat
 for (const i of [2, 6, 10, 14]) await white(i);
 await sleep(250);

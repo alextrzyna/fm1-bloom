@@ -20,7 +20,7 @@ hand, then the demo song that comes with BLOOM (hold HOME, tap the fifth white k
 becomes strips of sand, one a part, each moved by how loud its part is.
 
 The sequencer has six tracks of steps (four sounds, the kit and the tape's voices), tapped on the white keys or recorded
-as you play, six patterns chained into a song, a mix for every track, and four projects that save themselves. PLAY, REC and SEQ do what
+as you play, six patterns chained into a song, a mix for every track, locks (a step with its own sound settings, or another sound altogether), and four projects that save themselves. PLAY, REC and SEQ do what
 they do on the FM-1's other grooveboxes.
 
 This is version {{VERSION}}. You install it at your own risk, and the installer can put M-VAVE's own firmware back.

@@ -166,12 +166,36 @@ it was the next time you open it. HOME and one of the first four keys takes you 
 | Black keys | On the kit: choose which drum the steps are for (kick, snare, hat, open hat, clap, rim, shaker, three toms, crash) |
 | OCT− / OCT+ | The steps shown: 1 to 16, 17 to 32 and so on. The screen is one timeline for all six tracks, as long as the pattern's longest track. A shorter track goes round again inside it, drawn fainter where it repeats, and a key on a repeat is that track's own step. While it plays the screen follows the playhead; press OCT or touch a step and it stays on the sixteen you chose, until you stop |
 | Hold a step, turn a knob | That step's NOTE, VELOCITY, LENGTH (in steps, to a quarter) and CHANCE (how often it plays) |
+| Hold a step, press EDIT or ENV, turn a knob | A [lock](#the-sequencer): that step's own value of one of the sound's settings (EDIT, and EDIT again for the next four) or of its mix (ENV) |
+| Hold a step, turn PRESET | That step plays another sound |
 | Knobs 1 to 4 | With no step held: TEMPO, SWING, the track's LENGTH in steps, the track's LEVEL |
 | ENV | The knobs become the track's mix: PAN, WIDTH (its notes set apart left and right by pitch), SPACE (how much of it goes to the room) and ECHO (how much goes to the delay). SPACE and ECHO turned below 0 read SOUND: as the track's sound has them. ENV again: the tempo's knobs. Track 1 has no mix of its own (its sound's effects are the instrument's); the kit has PAN and SPACE, the tape PAN, SPACE and ECHO |
 | SELECT | The pattern, A to F. While it plays, the new one starts on the bar. Hold GLO as you turn and the pattern you are on is copied to the one you go to |
 
 A tapped step gets the notes you last played on that track, up to four of them: play a chord, open the sequencer,
 and each tap puts that chord on a step. On the kit, a step can hold four drums.
+
+**Locks.** A step can play with settings of its own, while the rest of the track keeps its sound: one note that
+rings longer, one snare thrown into the room, one step played by a different sound. Hold the step and press
+**EDIT**: the four knobs are now the first four settings of the track's sound, for this step only, and the bottom
+line reads LOCK STEP and the step's number. Turn one and that value is locked: it turns bright, and the step gets
+a dot on its row. The values you have not touched stay dim and show the track's own. EDIT again is the sound's next
+settings, and once more is the step's NOTE, VELOCITY, LENGTH and CHANCE again. **ENV** with the step held is its
+mix: PAN, SPACE and ECHO. **PRESET** with the step held gives it another sound altogether (any but a kit or a
+tape), and the step's other locks then belong to that sound. Let go of the step and the knobs are the tempo's
+again.
+
+A lock is heard on the notes that start on its step and on nothing after them. To take one lock off, hold the
+step, hold **GLO** and turn its knob (GLO and PRESET for the step's sound). To take all of a step's locks off, hold
+it on a lock page and press **OCT−**. Tapping a step away takes its locks with it, clearing a track clears its
+locks, and a copied pattern keeps them; changing a step's note or length does not touch them.
+
+What can be locked depends on the track. Tracks 1 to 4: the sound's seven settings and another sound, and from
+track 2 the mix (track 1 is the panel's part and has none; a drum sound has no ECHO). The kit: the chosen drum's
+seven settings, its PAN and its SPACE, so a step's kick and hat are locked apart. The tape: TONE, SPEED and
+REVERSE, and its mix. A track whose own sound is a kit or a tape can lock its mix only. A pattern holds 128 locks
+across its six tracks; the bottom line counts them, and LOCKS FULL says when there is no room for one more. Locks
+are saved with the project.
 
 **Recording.** Tap **REC** and the keys are a keyboard again. What you play is written into the pattern on the
 nearest step, with its velocity and how long you held it, and stays as the pattern comes round; play again to add

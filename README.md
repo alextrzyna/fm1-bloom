@@ -56,7 +56,7 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
   sounds and settling on the lines as it rings down. Each model has its own colour and pattern. When more than
   one part plays, the plate becomes six strips, one a part, so you can see who is playing (HOME chooses).
 - **A sequencer:** six tracks (four sounds, the kit and the tape's voices) of up to 64 steps, six patterns a project chained
-  into a song, four projects that save themselves, and a demo song built in (hold HOME, tap the fifth white key, PLAY). Each track has its own pan, width, room and echo. Tap steps on the white keys or record what you play; PLAY, REC and SEQ work as they do on
+  into a song, four projects that save themselves, and a demo song built in (hold HOME, tap the fifth white key, PLAY). Each track has its own pan, width, room and echo, and any step can have its own sound: hold it and turn a knob to lock a setting to that step, or turn PRESET to give it another sound. Tap steps on the white keys or record what you play; PLAY, REC and SEQ work as they do on
   the FM-1's other grooveboxes. It follows MIDI clock.
 - **An arpeggiator** on the ARP button: up, down, up and down or random, over one to three octaves.
 - **Pitch bend and sustain pedal** over MIDI, on every part. Bend moves notes that are already sounding.
@@ -104,7 +104,7 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 
 ## Limits to know about
 
-- The sequencer is a first version: no parameter locks, and its notes are not sent to MIDI out.
+- The sequencer's notes are not sent to MIDI out. A lock lasts its own step: there is no glide between locked values yet.
 - The delay's time does not follow MIDI clock, and BLOOM does not send clock.
 - The per-part filter, crusher, drive, ducking and sends are reached over MIDI only; the panel edits one sound.
 - No Bluetooth MIDI in this build.
@@ -116,7 +116,7 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 - **Your own voices without rebuilding:** a web page that takes the WAVs you drop on it, cuts and packs them, and
   sends them to the FM-1 over USB. Today, changing the reels means rebuilding the firmware
   ([how](app/samples/SOURCES.md)), and about 27 seconds fit.
-- The sequencer: per-step changes to the sound, MIDI out.
+- The sequencer: MIDI out, and locks that glide.
 - MIDI clock for the delay's time, and clock out.
 - The per-part filter, crusher, drive, ducking and sends on the panel.
 

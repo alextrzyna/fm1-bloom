@@ -1,5 +1,18 @@
 # Changelog
 
+## Next (not released)
+
+- **Locks.** A step can have its own sound. Hold a step and press EDIT: the knobs are the sound's settings for that
+  step alone (EDIT again: the next four). ENV with the step held: its PAN, SPACE and ECHO. PRESET with the step
+  held: another sound for that step. A locked value is bright, a locked step has a dot, and the bottom line counts
+  the pattern's locks (128 a pattern). GLO and the knob takes a lock off; OCT− on a lock page takes all of the
+  step's. On the kit a lock is one drum's; on the tape a step can lock TONE, SPEED and REVERSE. See the manual's
+  sequencer chapter.
+- Projects saved by 0.3 to 0.5 open as they were, with no locks. In the simulator 0.5 opens a project this version
+  has saved, without its locks; that has not been tried on an FM-1.
+- **Smaller and lighter.** The reels are packed without loss and the demo song is packed: 124 KB of flash and 57 KB
+  of memory are free for what comes next. The sound is the same, sample for sample.
+
 ## 0.5 (beta)
 
 - **A tape track.** The sequencer has a sixth track: the tape's voices. A step plays a slice of the reel (a held
