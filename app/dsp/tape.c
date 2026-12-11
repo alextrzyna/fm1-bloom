@@ -129,6 +129,19 @@ void tape_all_off(void)
         tv[i].held = tv[i].oneshot = 0;
 }
 
+float tape_level(uint32_t deck)
+{
+    uint32_t i;
+    float m = 0.0f;
+    for (i = 0; i < NTV; i++)
+        if (tv[i].on && tv[i].deck == deck) {
+            const float a = (tv[i].lp < 0.0f ? -tv[i].lp : tv[i].lp) * tv[i].env * (tv[i].gl + tv[i].gr);
+            if (a > m)
+                m = a;
+        }
+    return m;
+}
+
 uint32_t tape_active(void)
 {
     uint32_t i, n = 0;

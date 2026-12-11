@@ -43,6 +43,7 @@ static void ev_push(uint32_t type, uint32_t a, uint32_t b)
 
 static volatile uint8_t midi_pc, stats_req, vis_note = 62;   /* vis_note: the last note played, for the plate */
 static volatile uint32_t voices_now;
+static volatile uint8_t vis_pnote[RES_PARTS] = {62, 50, 57, 69, 60};   /* each part's last note: its strip of sand's figure */
 static volatile uint8_t frozen;
 
 static fx_set_t fxs;                         /* the effects as they stand: the patch's, then MIDI's (CC 20..26) */
@@ -151,6 +152,7 @@ static struct {
 
 static void part_on(uint32_t t, uint32_t note, uint32_t vel)
 {
+    vis_pnote[t % RES_PARTS] = (uint8_t)note;
     if (t == 0u) {
         if (panel_tape)                                  /* the keys from F: the reel's slices (the octave: the next sixteen) */
             tape_note_on(2u, note, vel);
@@ -560,6 +562,7 @@ static void midi_in(void)                    /* audio interrupt */
         }
         if (st == 0x90u && d2) {
             res_part_note_on(prt, d1, d2);
+            vis_pnote[prt] = (uint8_t)d1;
             if (prt != RES_KITPART)
                 vis_note = (uint8_t)d1;
         }
@@ -870,6 +873,8 @@ static struct {
     uint8_t press[NKEYS];
     uint8_t knote[NKEYS];                  /* the note a held key sounds (255: none: it is a step, or a mute) */
     uint8_t redraw;
+    uint8_t view, all, home_used, lane_at;   /* the plate: VIEW_*; all parts shown now; (HOME was a project's); the strip to draw */
+    uint32_t multi_t, lane_t;                /* when a part other than the chosen one last sounded; the strips' last round */
     uint8_t seqv, song, scur, song_seen, on_seen, pg, lane, rows;   /* (song: the sequencer's second view, its slots) */
     uint8_t dummy_;          /* the sequencer's view: its page of 16, the kit's drum, rows to draw again */
     uint8_t st_key, st_idx, st_made, st_used;   /* the step held (st_key 255: none) */
@@ -877,6 +882,7 @@ static struct {
     int8_t mark[SQ_TRACKS];                /* where each row's playhead is drawn (-1: nowhere) */
     uint32_t st_t0, rec_t0, mark_tick, auto_t;
 } ui;
+enum { VIEW_AUTO, VIEW_ALL, VIEW_ONE, VIEWS };
 static const uint8_t WHITE_K[16] = PLAT_WHITE_KEYS, BLACK_K[11] = PLAT_BLACK_KEYS;
 static const uint8_t LANE[11] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 9, 8};   /* the black keys' drums: kick, snare, hat, open hat, clap... */
 static const char *const DRUM_NAME[12] = {"KICK", "RIM", "SNARE", "CLAP", "SHAKER", "LOW TOM", "HAT", "MID TOM", "CRASH", "HIGH TOM", "OPEN HAT", "RIDE"};
@@ -1330,6 +1336,7 @@ static void input(void)
             uint32_t v = touch_vel(k), w = key_index(WHITE_K, 16u, k), held = 0, i;
             ui.knote[k] = 255u;
             if (btn >> B_HOME & 1u) {        /* HOME held: the first four white keys open the projects */
+                ui.home_used = 1;
                 if (w < SQ_PROJECTS)
                     project_open(w);
                 continue;
@@ -1395,6 +1402,13 @@ static void input(void)
         sq_rec ^= 1u;
         ui.rows = 0x1Fu;
         app_say("RECORD", sq_rec ? (sq_on ? "ON" : "PLAY TO START") : "OFF");
+    }
+    if ((btn & ~ui.btn) >> B_HOME & 1u)
+        ui.home_used = 0;
+    if ((ui.btn & ~btn) >> B_HOME & 1u && !ui.home_used) {   /* HOME tapped: the plate shows every part, or the one, or as it suits */
+        static const char *const VIEW[VIEWS] = {"AUTO", "ALL PARTS", "ONE SOUND"};
+        ui.view = (uint8_t)((ui.view + 1u) % VIEWS);
+        app_say("VIEW", VIEW[ui.view]);
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
@@ -1665,12 +1679,13 @@ static void plate_make(uint32_t m, uint32_t note)
 }
 
 #define PL_STRIPS 4u               /* the plate is drawn a strip a pass of the main loop: the keys are read in between */
-static uint32_t pl_strip;
+static uint32_t pl_strip, draws, draws_sec;     /* (draws: strips drawn, counted a second: the load's figures) */
 static void draw_plate_strip(uint32_t strip)
 {
     uint32_t m = bank[cur][R_MODEL], x, y;
     const uint32_t y0 = strip * (PL_H / PL_STRIPS);
     int32_t q, w, ring, e0, spread, gain;
+    draws++;
     if (strip == 0u) {                                    /* a new picture: where the sound is now */
         float lv = fm_minf(1.0f, fx_level() * 2.2f);
         plate_make(m, vis_note);
@@ -1716,9 +1731,96 @@ static void draw_plate_strip(uint32_t strip)
     cv_blit(0, 30 + y0);
 }
 
+/* Every part at once: five strips of sand where the plate is, a part each (the four sounds and the kit), in its
+ * sound's colour, its figure its last note's, thrown about by how loud the part is now. A strip a pass of the main
+ * loop, as the plate's are; the same arithmetic a pixel, on about as many pixels. */
+#define LN_H 28u
+#define LN_Y 32u
+static float ln_lv[RES_PARTS], ln_phase[RES_PARTS];
+
+static float part_level(uint32_t t)                      /* how loud part t is, 0..1 as the strips show it */
+{
+    float lv = res_part_level(t);
+    if (t == 0u && panel_tape)
+        lv = tape_level(2u);
+    return fm_minf(1.0f, fm_sqrtf(lv) * 1.15f);          /* (the root: a quiet part still shows) */
+}
+
+static void draw_lane(uint32_t l)
+{
+    draws++;
+    static const char *const TAG[RES_PARTS] = {"1", "2", "3", "4", "K"};
+    const uint32_t m = l == 0u ? bank[sq.patch[0] % NPATCH][R_MODEL] : res_part_model(l);
+    const float in = sq_mute >> l & 1u ? 0.0f : part_level(l);
+    uint32_t x, y;
+    int32_t q, w, ring, e0, spread, gain;
+    float lv;
+    plate_make(m, vis_pnote[l]);
+    ln_lv[l] += (in > ln_lv[l] ? 0.7f : 0.3f) * (in - ln_lv[l]);
+    lv = ln_lv[l];
+    ln_phase[l] += 0.05f + 0.5f * lv;
+    if (ln_phase[l] > 1000.0f)
+        ln_phase[l] -= 1000.0f;
+    pl_frame++;
+    q = (int32_t)(fm_cosf(ln_phase[l] * 0.31f) * 16383.0f);
+    w = (int32_t)(fm_minf(1.0f, lv * 1.4f) * (0.5f + 0.5f * fm_cosf(ln_phase[l] * 0.17f)) * 16383.0f);
+    ring = m == RES_BOWL ? 10500 : m == RES_DRUM ? 13000 : m == RES_KIT ? 8000 : 0;
+    e0 = 1300 + (int32_t)(lv * 1100.0f);
+    spread = (int32_t)(lv * lv * 15000.0f);
+    gain = 5 + (int32_t)(lv * 27.0f);                     /* at rest the figure is only just there: what plays stands out */
+    cv_begin(PL_W, LN_H - 2u, C_BLACK);
+    for (y = 0; y < LN_H - 2u; y++) {
+        const uint32_t py = 20u + y * 4u;                 /* the figure's middle hundred lines, a line in four */
+        const int32_t ya = pl_y[0][py], yb = pl_y[1][py], yc = pl_y[2][py], yd = pl_y[3][py];
+        const int32_t dy = (int32_t)py - PL_H / 2;
+        uint16_t *row = cv_px + y * PL_W;
+        for (x = 0; x < PL_W; x++) {
+            int32_t sa = (pl_x[0][x] * yb >> 14) + (q * (pl_x[1][x] * ya >> 14) >> 14);
+            int32_t sb = (pl_x[2][x] * yd >> 14) - (q * (pl_x[3][x] * yc >> 14) >> 14);
+            int32_t s = sa + (w * (sb - sa) >> 14), eps, lit;
+            uint32_t h = x * 374761393u + (y + l * 31u) * 668265263u + pl_frame * 2246822519u;
+            if (ring) {
+                int32_t dx = (int32_t)x - PL_W / 2;
+                int32_t c = pl_cos[(uint32_t)(((dx * dx + dy * dy) * (6 + (int32_t)(pl_orders[1] & 3u)) >> 7) + (int32_t)(ln_phase[l] * 6.0f)) & 255u];
+                s = (ring * c >> 14) + ((16383 - ring) * s >> 14);
+            }
+            h = (h ^ (h >> 13)) * 1274126177u;
+            eps = e0 + (int32_t)((uint32_t)spread * (h >> 24) >> 8);
+            if (s < 0)
+                s = -s;
+            if (s >= eps)
+                continue;
+            lit = (eps - s) * gain / eps;
+            if ((h >> 16 & 7u) == 0u)
+                lit += 4;
+            row[x] = swap16(pl_ramp[lit > 31 ? 31 : lit]);
+        }
+    }
+    cv_rect(0, 0, 11, 11, C_BLACK);                       /* which part: the chosen one's in white */
+    cv_text(3, 1, &FONT_XS, TAG[l], sq_mute >> l & 1u ? C_DIM : l == TRK ? C_WHITE : model_colour(m, 70));
+    cv_blit(0, LN_Y + l * LN_H);
+}
+
+static int all_now(uint32_t now)                         /* every part shown: asked for, or (AUTO) more than the one plays */
+{
+    uint32_t t;
+    for (t = 0; t < RES_PARTS; t++)
+        if (t != TRK && res_part_level(t) > 0.008f)
+            ui.multi_t = now ? now : 1u;         /* (0: never) */
+    if (ui.view != VIEW_AUTO)
+        return ui.view == VIEW_ALL;
+    return sq_on || (ui.multi_t && now - ui.multi_t < 4000u);
+}
+
 static void draw_plate(void)                             /* all of it at once (a redraw of the whole screen) */
 {
     uint32_t s;
+    if (ui.all) {
+        for (s = 0; s < RES_PARTS; s++)
+            draw_lane(s);
+        ui.lane_at = 0;
+        return;
+    }
     for (s = 0; s < PL_STRIPS; s++)
         draw_plate_strip(s);
     pl_strip = 0u;
@@ -2202,15 +2304,16 @@ void app_ui_init(void)
 
 void app_frame(void)
 {
-    static uint32_t last_tick, last_voices;
+    static uint32_t last_tick, last_voices, draws_t0;
     uint32_t now = plat_ms();
     input();
-    if (stats_req) {                         /* the load, for a script: F0 7D 42 4C, CPU %, overruns, voices, F7 */
-        uint8_t f[8] = {0xF0, 0x7D, 0x42, 0x4C, 0, 0, 0, 0xF7};
+    if (stats_req) {                         /* the load, for a script: F0 7D 42 4C, CPU %, overruns, voices, strips drawn a second, F7 */
+        uint8_t f[9] = {0xF0, 0x7D, 0x42, 0x4C, 0, 0, 0, 0, 0xF7};
         stats_req = 0;
         f[4] = (uint8_t)(plat_cpu_pct() & 0x7Fu);
         f[5] = (uint8_t)(plat_xruns() & 0x7Fu);
         f[6] = (uint8_t)(voices_now & 0x7Fu);
+        f[7] = (uint8_t)(draws_sec > 127u ? 127u : draws_sec);   /* strips of the plate drawn in the last second */
         plat_sysex_send(f, sizeof f);
     }
     /* the project saves itself: stopped, no key down, three seconds after the last change (the sounds wait for SAVE) */
@@ -2220,6 +2323,11 @@ void app_frame(void)
         if (sq_write())
             ui.auto_t = now;                 /* (it failed: again in three seconds) */
         ui.redraw = 1;
+    }
+    if (now - draws_t0 >= 1000u) {
+        draws_t0 = now;
+        draws_sec = draws;
+        draws = 0;
     }
     if (ann_where())                         /* a screen reader has just started listening, or asks: the whole screen */
         speak_screen(ANN_NOW, 0u);
@@ -2266,10 +2374,23 @@ void app_frame(void)
         }
         return;
     }
+    if ((uint8_t)all_now(now) != ui.all) {   /* the plate, or a strip a part: what was there cleared */
+        ui.all ^= 1u;
+        lcd_fill(0, 30, 240, 144, C_BLACK);
+        pl_strip = 0u;
+        ui.redraw = 1;
+    }
     if (ui.redraw) {
         ui.redraw = 0;
         draw();
-        pl_last = now;
+        pl_last = ui.lane_t = now;
+    } else if (ui.all) {
+        if (ui.lane_at || now - ui.lane_t >= 60u) {
+            if (ui.lane_at == 0u)
+                ui.lane_t = now;
+            draw_lane(ui.lane_at);
+            ui.lane_at = (uint8_t)((ui.lane_at + 1u) % RES_PARTS);
+        }
     } else if (pl_strip || ((fx_level() > 0.004f || pl_lv > 0.02f) && now - pl_last >= 60u)) {   /* sounding: the sand moves */
         if (pl_strip == 0u)
             pl_last = now;
@@ -2334,6 +2455,12 @@ int app_expect(const char *what, int *got)
         *got = ui.seqv ? 1 + ui.song : 0;
     else if (!strcmp(what, "oldsave"))       /* (a test's: the open project's settings written as the first build did, 33 bytes) */
         *got = plat_store_save(proj_obj(sq_proj, 0u), &sq, 33u);
+    else if (!strcmp(what, "viewmode"))      /* 0 as it suits, 1 every part, 2 the one sound */
+        *got = ui.view;
+    else if (!strcmp(what, "allparts"))      /* 1: the plate shows a strip a part */
+        *got = ui.all;
+    else if (!strncmp(what, "level", 5) && what[5] >= '1' && what[5] <= '5')   /* part 1..5's, in thousandths */
+        *got = (int)(part_level((uint32_t)(what[5] - '1')) * 1000.0f);
     else if (!strcmp(what, "project"))
         *got = sq_proj + 1;
     else if (!strcmp(what, "unsaved"))

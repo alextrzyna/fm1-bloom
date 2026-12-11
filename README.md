@@ -23,6 +23,9 @@ runs the same firmware code on a computer.
 
 [Watch it on YouTube](https://www.youtube.com/watch?v=eA-KV1zMHdk), with BLOOM's screen moving to the music.
 
+[A newer video](https://youtube.com/shorts/9cYPNDdh0mE) shows the screen with every part at once: five strips of sand, one for each of the four
+sounds and the kit, each moved by how loud its part is.
+
 [A second track](docs/demo/bloom-demo-2.mp3) (1 minute 45) shows what version 0.2 added: the lead is played with
 pitch bend, the plucked figure is the FM-1's own arpeggiator with its filter moving, the bass is a driven sub
 bass, the pad pumps under the kick, and the sustain pedal makes the wash in the break. It ends with a tape stop
@@ -47,7 +50,8 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
 - **A room** from small to very large, with a freeze on the FX button.
 - **Tape wow** over the whole output, for the sound of an old machine.
 - **A screen that shows the sound:** sand on a vibrating plate (Chladni's figures), thrown about while a note
-  sounds and settling on the lines as it rings down. Each model has its own colour and pattern.
+  sounds and settling on the lines as it rings down. Each model has its own colour and pattern. When more than
+  one part plays, the plate becomes five strips, one a part, so you can see who is playing (HOME chooses).
 - **A sequencer:** five tracks (four sounds and the kit) of up to 64 steps, four patterns a project chained
   into a song, four projects that save themselves. Tap steps on the white keys or record what you play; PLAY, REC and SEQ work as they do on
   the FM-1's other grooveboxes. It follows MIDI clock.

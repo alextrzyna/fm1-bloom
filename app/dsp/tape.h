@@ -19,4 +19,5 @@ void tape_note_on(uint32_t deck, uint32_t note, uint32_t vel);   /* decks 0 and 
 void tape_note_off(uint32_t deck, uint32_t note);
 void tape_all_off(void);
 uint32_t tape_active(void);
+float tape_level(uint32_t deck);                     /* for a screen: how loud the deck is now, about 0..1 */
 void tape_render(res_bus_t *bus, uint32_t n);        /* added: b, d the two sides; c the room's; e the delay's */

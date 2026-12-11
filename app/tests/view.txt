@@ -1,0 +1,62 @@
+# the plate's two pictures: the chosen sound's, or a strip of sand a part
+wait 2800
+expect viewmode 0
+expect allparts 0
+shot one.png
+# a note on MIDI channel 2: another part plays, so every part is shown; some seconds after it has died, the one again
+midi 91 30 64
+wait 400
+expect allparts 1
+# (and it stays: on an even and an odd millisecond alike)
+wait 1
+expect allparts 1
+wait 1
+expect allparts 1
+wait 1
+expect allparts 1
+wait 16
+expect allparts 1
+wait 17
+expect allparts 1
+shot all.png
+midi 81 30 00
+wait 12000
+expect allparts 0
+# HOME tapped: every part, whatever plays
+tap HOME
+wait 200
+expect viewmode 1
+expect allparts 1
+# again: the one sound, whatever plays
+tap HOME
+wait 200
+expect viewmode 2
+expect allparts 0
+midi 92 3C 64
+wait 400
+expect allparts 0
+midi 82 3C 00
+# again: as it suits; and the sequencer playing is reason enough
+tap HOME
+wait 12000
+expect viewmode 0
+expect allparts 0
+tap PLAY
+wait 300
+expect allparts 1
+tap PLAY
+wait 6000
+expect allparts 0
+# HOME held for a project is not a tap
+press HOME
+tapkey w1
+release HOME
+wait 200
+expect project 2
+expect viewmode 0
+press HOME
+tapkey w0
+release HOME
+wait 200
+expect project 1
+expect viewmode 0

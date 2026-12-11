@@ -76,6 +76,9 @@ typedef struct {
     float a[256], b[256], c[256], d[256], e[256];   /* (b, d: the other parts' left and right) */
     float x[256], y[256];                           /* left and right of the parts kept clear of the tape (res_part_clean) */
 } res_bus_t;
+/* for a screen: how loud a part is now (its loudest voice or drum this block, about 0..1), and its patch's model */
+float res_part_level(uint32_t part);
+uint32_t res_part_model(uint32_t part);
 void res_begin(void);
 void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half);
 void res_finish(res_bus_t *bus, const res_bus_t *other, uint32_t n);

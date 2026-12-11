@@ -857,6 +857,8 @@ static void drum_start(const uint8_t *p, uint32_t slot, uint32_t note, uint32_t 
         }
 }
 
+static float part_pk[2][RES_PARTS];                     /* each part's loudest voice this block, a row a half (a core) */
+
 static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, uint32_t half, uint32_t sel)
 {   /* added: bus 0 into a, else into b, br and c. The drums of one half (even or odd), as the voices are: a core each.
      * A drum that is all noise does not turn its sines, and one whose noise has died does not make any. */
@@ -873,6 +875,12 @@ static void drums_render(float *a, float *b, float *br, float *c, uint32_t n, ui
         float *o0 = d->bus == 0u ? a : b;
         if (!d->active || (sel < RES_PARTS && (d->slot < 12u ? RES_KITPART : d->slot - 12u) != sel))   /* (sel: one part's, or all) */
             continue;
+        {                                                 /* (the screen's: about how loud it is) */
+            const float lv = amp * fm_maxf(ea * tamt, en * namt);
+            float *pk = &part_pk[half & 1u][d->slot < 12u ? RES_KITPART : d->slot - 12u];
+            if (lv > *pk)
+                *pk = lv;
+        }
         for (i = 0; i < n; i++) {
             float x = 0.0f;
             if (tone) {
@@ -1076,6 +1084,16 @@ void res_all_off(void)
         drum[i].active = 0;
 }
 
+float res_part_level(uint32_t prt)
+{
+    return prt < RES_PARTS ? fm_maxf(part_pk[0][prt], part_pk[1][prt]) : 0.0f;
+}
+
+uint32_t res_part_model(uint32_t prt)
+{
+    return prt == 0u ? patch[R_MODEL] : prt < RES_KITPART ? part[prt][R_MODEL] : RES_KIT;
+}
+
 uint32_t res_active(void)
 {
     uint32_t i, n = 0;
@@ -1216,6 +1234,8 @@ void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half)   /* the voices 
     uint32_t i, s;
     for (s = 0; s < n; s++)
         bus->a[s] = bus->b[s] = bus->c[s] = bus->d[s] = bus->e[s] = bus->x[s] = bus->y[s] = 0.0f;
+    for (s = 0; s < RES_PARTS; s++)
+        part_pk[half & 1u][s] = 0.0f;
     for (i = half & 1u; i < RES_NV; i += 2u) {
         voice_t *v = &voice[i];
         float pk;
@@ -1225,6 +1245,8 @@ void res_render_half(res_bus_t *bus, uint32_t n, uint32_t half)   /* the voices 
             t[s] = 0.0f;
         pk = v->model == RES_STRING ? string_render(v, t, n)
              : v->model == RES_GONG ? gong_render(v, t, n) : bowl_render(v, t, n);
+        if (pk * v->gain > part_pk[half & 1u][v->kit ? RES_KITPART : v->part])
+            part_pk[half & 1u][v->kit ? RES_KITPART : v->part] = pk * v->gain;
         if (col[v->kit ? RES_KITPART : v->part].on)
             colour_run(&col[v->kit ? RES_KITPART : v->part], v->cs, t, n);
         if (!v->kit && (duck_g0[v->part] < 1.0f || duck_g1[v->part] < 1.0f)) {   /* under the kick */

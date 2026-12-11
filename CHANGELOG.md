@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4 (beta)
+
+- **Every part on the screen.** When the sequencer plays or MIDI drives more than one part, the plate becomes five
+  strips of sand, one for each track and the kit, each moved by how loud its part is. HOME tapped chooses: auto,
+  always every part, or always the one sound.
+- The load report (MIDI CC 119) has a fourth figure: strips of the plate drawn in the last second.
+
 ## 0.3 (beta)
 
 - **A sequencer.** Five tracks (the four parts and the kit) of up to 64 steps, each track its own length; four

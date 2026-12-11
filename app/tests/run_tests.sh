@@ -14,3 +14,7 @@ python3 tests/play_check.py build/host/play
 mkdir -p build/host/seq
 build/host/bloom_host tests/seq.txt build/host/seq | tail -1
 python3 tests/seq_check.py build/host/seq
+mkdir -p build/host/view
+build/host/bloom_host tests/view.txt build/host/view > build/host/view/log.txt || true
+tail -1 build/host/view/log.txt
+! grep -q FAIL build/host/view/log.txt

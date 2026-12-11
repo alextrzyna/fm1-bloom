@@ -14,6 +14,13 @@ old voices, through a delay, a room and tape wow.
   marks show which page you are on. EDITED appears when there are changes you have not saved. At the right, the
   number of voices sounding and the processor's load.
 
+**Every part at once.** When more than the chosen sound is playing (the sequencer runs, or notes come in on MIDI
+channels 2 to 4 or 10), the plate gives way to five strips of sand, one a part: tracks 1 to 4 and the kit, marked
+at the left. Each strip has its sound's colour and its last note's figure, and its sand is thrown about by how loud
+that part is now, so you can see who is playing. A few seconds after the others fall quiet, the one plate comes
+back. Tap **HOME** to choose: VIEW AUTO (as described), ALL PARTS (always the strips) or ONE SOUND (always the
+plate). The two tape decks on MIDI channels 5 and 6 have no strip.
+
 At power-on the name is written in sand and shaken into the first sound's figure. Any key or button skips it.
 
 ## Controls
@@ -32,7 +39,7 @@ At power-on the name is written in sand and shaken into the first sound's figure
 | REC | Record what you play into the sequencer. Hold it to clear a track |
 | SEQ | The sequencer's view, then the song's: [the sequencer](#the-sequencer) |
 | GLO | Held, with the first five white keys: mute tracks |
-| HOME | Held, with the first four white keys: open project 1 to 4 |
+| HOME | Tapped: the plate shows every part, one sound, or whichever suits. Held, with the first four white keys: open project 1 to 4 |
 | SAVE | Save all 80 sounds and the open project to the FM-1. It lights while there are unsaved changes |
 | MASTER | Volume |
 | Keys | Notes, from F. How hard you touch is the velocity. Lean on a held key to bow (GONG and BOWL) |

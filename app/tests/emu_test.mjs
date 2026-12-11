@@ -253,6 +253,37 @@ await turn(SELECT, -2); await sleep(400);
 check((await row(1)) === rec, "song off, pattern A chosen by hand again");
 await press("EDIT"); await sleep(400);
 check(!(await lit(BT.SEQ)), "EDIT leaves the sequencer's view");
+// ---------------------------------------------------------------- the plate: one sound, or a strip of sand a part
+// (every part's view: five strips of 26 lines with two black lines between, each with its part's mark at the left)
+const strips = () => page.evaluate(() => {
+  const at = (x, y) => { const o = (y * 240 + x) * 4; return Math.max(img.data[o], img.data[o + 1], img.data[o + 2]); };
+  let gaps = 0, tags = 0, lanes = 0;
+  for (let l = 0; l < 5; l++) {
+    let g = 0, t = 0, n = 0;
+    for (let x = 0; x < 240; x++) g = Math.max(g, at(x, 32 + 28 * l + 26), at(x, 32 + 28 * l + 27));
+    for (let y = 1; y < 11; y++) for (let x = 2; x < 10; x++) t = Math.max(t, at(x, 32 + 28 * l + y));
+    for (let y = 0; y < 26; y++) for (let x = 12; x < 240; x++) n += at(x, 32 + 28 * l + y) > 60;
+    gaps += g < 8; tags += t > 60; lanes += n > 40;
+  }
+  return { gaps, tags, lanes };
+});
+await quiet(); await sleep(4500);
+let st = await strips();
+check(st.gaps < 5, "stopped and quiet: the one sound's plate", JSON.stringify(st));
+await press("HOME"); await sleep(500);
+st = await strips();
+check((await saidText()).includes("VIEW ALL PARTS") && st.gaps === 5 && st.tags === 5, "HOME: a strip of sand for every part", JSON.stringify(st));
+await press("PLAY"); await sleep(2500);
+st = await strips();
+check(st.lanes >= 2, "playing: the strips of the parts that sound light up", JSON.stringify(st));
+await shot("08c-all-parts");
+await press("HOME"); await sleep(500);
+st = await strips();
+check((await saidText()).includes("VIEW ONE SOUND") && st.gaps < 5, "HOME again: the one sound, though the sequencer plays", JSON.stringify(st));
+await press("HOME"); await sleep(500);
+st = await strips();
+check((await saidText()).includes("VIEW AUTO") && st.gaps === 5 && st.tags === 5, "HOME again: as it suits, and with the sequencer playing that is every part", JSON.stringify(st));
+await press("PLAY"); await sleep(300);
 await turn(ALGO, 0);
 await sleep(1500);                                  // (the store on its way to the page)
 
