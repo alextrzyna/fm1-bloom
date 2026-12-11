@@ -1768,6 +1768,12 @@ static uint32_t lock_base(uint32_t what)     /* what the step plays with while i
         return p[(TRK == SQ_TAPE ? R_BRIGHT : R_DECAY) + what];
     if (what == LK_PAN)
         return sq.mix[MX_PAN][TRK];
+    if (TRK == SQ_KIT && what == LK_SPACE) {     /* a drum: its own amount, scaled by the kit's (as res.c's drum_start) */
+        uint32_t v = (uint32_t)p[R_SPACE] * 127u / 99u;
+        if (sq.mix[MX_SPACE][TRK] != MX_SOUND)
+            v = v * sq.mix[MX_SPACE][TRK] * 2u / 127u;
+        return v > 127u ? 127u : v;
+    }
     if (sq.mix[what == LK_SPACE ? MX_SPACE : MX_ECHO][TRK] != MX_SOUND)
         return sq.mix[what == LK_SPACE ? MX_SPACE : MX_ECHO][TRK];
     return (uint32_t)p[what == LK_SPACE ? R_SPACE : R_ECHO] * 127u / 99u;

@@ -48,6 +48,7 @@ run locks_tape_b build/host/locks
 run locks_swap_a build/host/locks
 run locks_swap_b build/host/locks
 run locks_demo build/host/locks
+run locks_kitspace build/host/locks
 run locks_view build/host/locks
 "$PY" tests/locks_view_check.py build/host/locks
 python3 tests/locks_check.py build/host/locks

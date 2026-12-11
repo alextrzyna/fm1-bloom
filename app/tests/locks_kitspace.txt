@@ -1,0 +1,26 @@
+# a drum's SPACE lock starts from what the drum really sends (its own amount scaled by the kit's SPACE), so the
+# first detent is a small move, not a jump: the snare's own is 18 of 99 and the demo's kit SPACE is 84, so 30 of 127
+master 4096
+wait 2800
+press HOME
+tapkey w4
+release HOME
+wait 800
+tap SEQ
+wait 300
+turn ALGO 4
+wait 150
+tapkey b1
+wait 300
+tap OCT+
+tap OCT+
+tap OCT+
+wait 150
+key w10 down 100
+wait 200
+tap ENV
+wait 150
+turn K3 1
+wait 150
+expect lockv9 32
+key w10 up
