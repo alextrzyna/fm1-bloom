@@ -2,7 +2,7 @@
 """TAPE's reels packed without loss: tools/reels.py's 8-bit mu-law, about a quarter smaller (dsp/tape.c unpacks a
 block of 256 samples when a voice reaches it, so a slice still plays from anywhere, forwards or backwards).
 
-A block stands alone. Its first byte is (predictor << 3) | k; then, most significant bit first, one Rice code a
+A block stands alone. Its first byte is (shift << 5) | (predictor << 3) | k (shift 0 for the films: with shift s the samples are the steps >> s, and a step v stands for (v << s) + half a step; see docs/REELS-FORMAT.md); then, most significant bit first, one Rice code a
 sample: z >> k ones and a zero, then z's low k bits (24 ones: z follows whole, in 9 bits); z is the zigzag of what
 is left when the predictor's guess is taken off. Guess and sample are counted in mu-law's 256 steps put in the
 order of their loudness (0: the loudest negative .. 255: the loudest positive); the guess is made from the two
@@ -36,16 +36,49 @@ def byte_of(o):
     u = (o - 128) if o >= 128 else (0x80 | (127 - o))
     return ~u & 255
 
-def block_codes(o, p):
+def stood(v, s):                     # the step a coarse step v stands for (s: the shift)
+    return min(255, (v << s) + ((1 << s) >> 1))
+
+def block_codes(o, p, s=0):
     x1 = x2 = 0; z = []
-    for s in o:
-        r = s - ord_of(guess(p, x1, x2))
+    for v in o:
+        r = v - (ord_of(guess(p, x1, x2)) >> s)
         z.append(2 * r if r >= 0 else -2 * r - 1)
-        x2, x1 = x1, lin_of(s)
+        x2, x1 = x1, lin_of(stood(v, s))
     return z
 
 def bits_of(z, k):
     return sum((q + 1 + k) if (q := v >> k) < 24 else 33 for v in z)
+
+def pack_block(steps, shift=0):
+    """one block: 256 steps (0..255, in order of loudness) -> its bytes. The first byte is
+    (shift << 5) | (predictor << 3) | k; the samples are the steps >> shift. Predictor and k are the first
+    of the smallest (p from 0, then k from 0), so every writer of this format makes the same bytes."""
+    assert len(steps) == BLOCK and 0 <= shift <= 4
+    o = [x >> shift for x in steps]
+    best = None
+    for p in range(4):
+        z = block_codes(o, p, shift)
+        for k in range(8):
+            n = bits_of(z, k)
+            if best is None or n < best[0]:
+                best = (n, p, k, z)
+    _, p, k, z = best
+    acc, nb = 0, 0
+    buf = bytearray([(shift << 5) | (p << 3) | k])
+    for v in z:
+        q = v >> k
+        if q < 24:
+            acc = (acc << (q + 1)) | ((1 << q) - 1) << 1; nb += q + 1
+            acc = (acc << k) | (v & ((1 << k) - 1)); nb += k
+        else:
+            acc = (acc << 24) | 0xFFFFFF; nb += 24
+            acc = (acc << 9) | v; nb += 9
+        while nb >= 8:
+            nb -= 8; buf.append((acc >> nb) & 255); acc &= (1 << nb) - 1
+    if nb:
+        buf.append((acc << (8 - nb)) & 255)
+    return bytes(buf)
 
 def pack(data):
     """-> (the packed bytes, each block's place in them)"""
@@ -53,30 +86,36 @@ def pack(data):
     for b in range(0, len(data), BLOCK):
         o = [order(x) for x in data[b:b + BLOCK]]
         o += [o[-1]] * (BLOCK - len(o))
-        best = None
-        for p in range(4):
-            z = block_codes(o, p)
-            for k in range(8):
-                n = bits_of(z, k)
-                if best is None or n < best[0]:
-                    best = (n, p, k, z)
-        _, p, k, z = best
-        acc, nb = 0, 0
-        buf = bytearray([(p << 3) | k])
-        for v in z:
-            q = v >> k
-            if q < 24:
-                acc = (acc << (q + 1)) | ((1 << q) - 1) << 1; nb += q + 1
-                acc = (acc << k) | (v & ((1 << k) - 1)); nb += k
-            else:
-                acc = (acc << 24) | 0xFFFFFF; nb += 24
-                acc = (acc << 9) | v; nb += 9
-            while nb >= 8:
-                nb -= 8; buf.append((acc >> nb) & 255); acc &= (1 << nb) - 1
-        if nb:
-            buf.append((acc << (8 - nb)) & 255)
-        at.append(len(out)); out += buf
+        at.append(len(out)); out += pack_block(o, 0)
     return bytes(out), at
+
+def decode_block(buf, at):
+    """-> (the block's 256 mu-law bytes, where its bytes end); ValueError if the shift is over 4 or buf ends first"""
+    s, p, k = buf[at] >> 5, (buf[at] >> 3) & 3, buf[at] & 7
+    if s > 4:
+        raise ValueError("shift %d" % s)
+    bp = (at + 1) * 8; x1 = x2 = 0; res = bytearray()
+    def take(c):
+        nonlocal bp
+        v = 0
+        for _ in range(c):
+            if bp >> 3 >= len(buf):
+                raise ValueError("block runs past the end")
+            v = (v << 1) | ((buf[bp >> 3] >> (7 - (bp & 7))) & 1); bp += 1
+        return v
+    for _ in range(BLOCK):
+        q = 0
+        while q < 24 and take(1):
+            q += 1
+        z = take(9) if q == 24 else (q << k) | take(k)
+        r = z >> 1 if not z & 1 else -((z + 1) >> 1)
+        st = stood((ord_of(guess(p, x1, x2)) >> s) + r, s)
+        res.append(byte_of(st)); x2, x1 = x1, lin_of(st)
+    return bytes(res), (bp + 7) >> 3
+
+def unpack_block(buf, at):
+    """256 mu-law bytes of the block at buf[at], its shift honoured"""
+    return decode_block(buf, at)[0]
 
 def unpack(packed, at, n):
     """what dsp/tape.c does, for the check"""

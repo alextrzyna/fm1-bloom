@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""tools/reelbank.py, the reference of the reel bank format (docs/REELS-FORMAT.md): the packer still makes the films'
+bytes, a shift coarsens as the format says, a bank builds and checks, and every rule of "no bank" is caught."""
+import os, re, struct, sys, zlib
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "tools"))
+import tapepack, reelbank
+from reelbank import Reel, RUNS, BANK_ROOM, build, check, to_flash, film, break_rule
+
+def must_raise(f, word):
+    try:
+        f()
+    except ValueError as e:
+        assert word in str(e), "wanted %r in %r" % (word, str(e))
+        return
+    raise AssertionError("no ValueError (wanted %r)" % word)
+
+# the films' packer is unchanged: the six films pack to the bytes in reels.inc
+text = open(os.path.join(HERE, "reels.inc")).read()
+packed, at, n = tapepack.read_packed(text)
+mu = tapepack.unpack(packed, at, n)
+c_text, _ = tapepack.c_text(mu)
+assert c_text in text, "pack(films) is not the bytes in reels.inc"
+assert tapepack.pack(mu)[0] == packed[:len(tapepack.pack(mu)[0])] and tapepack.pack(mu)[1] == at
+
+# every shift: unpack_block gives the steps coarsened as the format says
+film0 = film(0)
+steps = [tapepack.order(x) for x in film0.mulaw[2560:2816]]
+for s in range(5):
+    blk = tapepack.pack_block(steps, s)
+    assert blk[0] >> 5 == s
+    want = bytes(tapepack.byte_of(tapepack.stood(o >> s, s)) for o in steps)
+    assert tapepack.unpack_block(blk + bytes(4), 0) == want, "shift %d" % s
+assert tapepack.pack_block(steps, 0) == tapepack.pack(film0.mulaw[2560:2816])[0]
+rough = [(i * 37) % 256 for i in range(256)]            # noise: long codes, the escape
+for s in range(5):
+    assert tapepack.unpack_block(tapepack.pack_block(rough, s) + bytes(4), 0) == \
+        bytes(tapepack.byte_of(tapepack.stood(o >> s, s)) for o in rough)
+
+# a bank: film 0, an empty slot, film 1 at half rate and 4 bits, and more
+def coarse(r):
+    return bytes(tapepack.byte_of(tapepack.stood(tapepack.order(b) >> r.shift, r.shift)) for b in r.mulaw)
+
+def half(r, rate, shift):                     # (not a real resample: the test only needs other lengths and rates)
+    return Reel(r.name, r.mulaw[::rate], rate, shift, [x // rate for x in r.slices])
+
+reels = [film0, None, half(film(1), 2, 4), half(film(2), 3, 2), None, film(4), None, half(film(5), 2, 1)]
+for w3 in (False, True):
+    bank = build(reels, w3)
+    assert len(bank) <= BANK_ROOM(w3) and struct.unpack("<I", bank[8:12])[0] == len(bank)
+    got = check(bank, w3)
+    assert [g and g.name for g in got] == [r and r.name for r in reels]
+    for g, r in zip(got, reels):
+        if r is None:
+            continue
+        assert (g.rate, g.shift, g.slices) == (r.rate, r.shift, r.slices)
+        assert g.mulaw == coarse(r), r.name
+    runs = RUNS(w3)
+    for i, g in enumerate(got):
+        if g is None:
+            continue
+        s = bank[16 + i * 88:16 + (i + 1) * 88]
+        n, table = struct.unpack("<II", s[12:20])
+        nb = (n + 255) // 256
+        where = lambda x: next(j for j, (a, ln, _) in enumerate(runs) if a <= x < a + ln)
+        assert where(table) == where(table + 4 * nb - 1)
+        for j in range(nb):
+            o = struct.unpack("<I", bank[table + 4 * j:table + 4 * j + 4])[0]
+            end = tapepack.decode_block(bank, o)[1]
+            assert where(o) == where(end + 3), "block %d of slot %d" % (j, i)
+    # nothing is laid on the 8 reserved bytes of a W0/W2 sector
+    for off, data in to_flash(bank, w3):
+        for sec in list(range(0xE5000, 0xFC000, 4096)) + list(range(0x93000, 0x97000, 4096)):
+            assert off + len(data) <= sec + 0xF00 or off >= sec + 0xF08, hex(off)
+            # (a piece lies wholly in or out of the sector, as the runs do)
+    assert sum(len(d) for _, d in to_flash(bank, w3)) == len(bank)
+    assert to_flash(bank, w3)[-1][0] == 0x97000        # the header is written last
+
+# a bank breaks one rule at a time (and has a right CRC but for "crc")
+bank = build(reels)
+assert sorted(reelbank.RULES) == sorted(["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts",
+                                         "table", "block", "straddle", "shift"])
+for rule in reelbank.RULES:
+    bad = break_rule(bank, rule)
+    assert bad != bank
+    must_raise(lambda: check(bad), {"magic": "magic", "version": "version", "crc": "crc", "length": "length",
+        "rate": "rate", "slices0": "slices", "slices17": "slices", "starts": "starts", "table": "table",
+        "block": "outside", "straddle": "straddle", "shift": "shift"}[rule])
+    if rule not in ("crc", "length"):
+        assert struct.unpack("<I", bad[12:16])[0] == zlib.crc32(bad[16:struct.unpack("<I", bad[8:12])[0]])
+check(bank)
+
+# too much: 20 s of film at rate 1 and 8 bits does not fit
+big = Reel("BIG", (film0.mulaw + film(1).mulaw + film(2).mulaw + film(3).mulaw)[:int(20 * reelbank.RATE)], 1, 0, [0])
+must_raise(lambda: build([big]), "too big by")
+print("reelbank_test: ok")

@@ -9,6 +9,8 @@ build/host/res_test
 python3 tools/tapepack.py --unpack reels.inc build/host/reels.bin
 cc -O2 -Wall -I../base/include -Idsp tests/tape_pack.c -o build/host/tape_pack
 build/host/tape_pack build/host/reels.bin
+# the reel bank's reference (tools/reelbank.py): the packer's shift, a bank built and checked, every rule that makes no bank
+python3 tests/reelbank_test.py
 PY=python3; [ -x ../base/.venv/bin/python ] && PY=../base/.venv/bin/python
 "$PY" ../base/tools/build.py . --host >/dev/null 2>&1
 # the app in the simulator: a script's last line, and no expectation failed
