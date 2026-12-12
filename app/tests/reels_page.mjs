@@ -191,7 +191,7 @@ async function open(width = 1280, height = 1000, midi = { midi: "refuse" }, befo
   if (before) await before(ctx);                 // (routes, before the page asks for anything)
   const page = await ctx.newPage(), errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text() + (m.location()?.url ? " @ " + m.location().url : "")); });
   page.on("response", (r) => { if (r.status() >= 400 && !r.url().endsWith("favicon.ico")) errors.push(r.status() + " " + r.url()); });
   await page.goto(URL);
   await page.waitForFunction(() => window.reelsPage && window.reelsPage.state().preview !== "loading", null, { timeout: 10000 });
@@ -943,9 +943,12 @@ just look at those stars.
 const SEARCH = {
   stars: [{ identifier: ARC.id, title: ARC.title, year: "1955", licenseurl: ARC.pd },
           { identifier: "Closed1950", title: "Not Free At All", year: "1950", licenseurl: "http://creativecommons.org/licenses/by/4.0/" },
-          { identifier: "FireDrill1951", title: 'Fire <img src=x onerror="window.pwned=1"> Drill', date: "1951-01-01T00:00:00Z", licenseurl: "http://creativecommons.org/publicdomain/mark/1.0/" }],
+          { identifier: "FireDrill1951", title: 'Fire <img src=x onerror="window.pwned=1"> Drill', date: "1951-01-01T00:00:00Z", licenseurl: "http://creativecommons.org/publicdomain/mark/1.0/" },
+          { identifier: "Mixed1953", title: "Half Free", year: "1953", licenseurl: [ARC.pd, "http://creativecommons.org/licenses/by/4.0/"] }],
   big: [{ identifier: "BigFilm900", title: "A Very Long Film", year: "1949", licenseurl: ARC.pd },
-        { identifier: "BigFilm120", title: "A Long Film", year: "1950", licenseurl: "http://creativecommons.org/publicdomain/zero/1.0/" }],
+        { identifier: "BigFilm120", title: "A Long Film", year: "1950", licenseurl: "http://creativecommons.org/publicdomain/zero/1.0/" },
+        { identifier: "TwoHours1960", title: "Two Hours of Radio", year: "1960", licenseurl: ARC.pd }],
+  slow: [{ identifier: "Slow1940", title: "An Answer Too Late", year: "1940", licenseurl: ARC.pd }],
 };
 const META = {
   [ARC.id]: { metadata: { identifier: ARC.id, title: ARC.title, year: "1955", licenseurl: ARC.pd, collection: ["prelinger"] }, files: [
@@ -955,12 +958,15 @@ const META = {
   BigFilm900: { metadata: { title: "A Very Long Film", year: "1949", licenseurl: ARC.pd }, files: [{ name: "BigFilm900.mp4", format: "MPEG4", size: "900000000" }] },
   BigFilm120: { metadata: { title: "A Long Film", year: "1950", licenseurl: "http://creativecommons.org/publicdomain/zero/1.0/" },
                 files: [{ name: "BigFilm120.ogv", format: "Ogg Video", size: "120000000" }] },
+  FireDrill1951: { metadata: { title: "Fire Drill", year: "1951", licenseurl: "http://creativecommons.org/publicdomain/mark/1.0/" }, files: [{ name: "FireDrill1951_meta.xml", size: "900" }] },
+  TwoHours1960: { metadata: { title: "Two Hours of Radio", year: "1960", licenseurl: ARC.pd }, files: [{ name: "TwoHours1960.mp3", format: "VBR MP3", size: "43000000", length: "7230.4" }] },
   Closed1950: { metadata: { title: "Not Free At All", licenseurl: "http://creativecommons.org/licenses/by/4.0/" }, files: [{ name: "Closed1950.mp3", size: "1000" }] },
 };
 // the routes, on a context: what was asked is in the log; arc.sound says how the sound file is answered ("ok", "fail",
 // "junk": not sound, "slow": after `slowMs`)
 async function archive(ctx, arc) {
-  arc.log = []; arc.other = [];
+  arc.log = []; arc.other = []; arc.refused = [];
+  await ctx.addCookies([{ name: "who", value: "someone", domain: "archive.org", path: "/" }]);   // (credentials "omit": never sent)
   ctx.on("request", (r) => { const u = new globalThis.URL(r.url()); if (u.hostname !== "127.0.0.1" && u.hostname !== "archive.org") arc.other.push(r.url()); });
   await ctx.route("**/*", async (route, req) => {
     const u = new globalThis.URL(req.url());
@@ -970,18 +976,20 @@ async function archive(ctx, arc) {
     const cors = { "access-control-allow-origin": "*" };
     const send = (body, contentType = "application/json", status = 200) => route.fulfill({ status, contentType, headers: cors, body });
     if (u.pathname === "/advancedsearch.php") {
-      const q = u.searchParams.get("q") || "", docs = /big/.test(q) ? SEARCH.big : /stars/.test(q) ? SEARCH.stars : [];
+      const q = u.searchParams.get("q") || "", docs = /slow/.test(q) ? SEARCH.slow : /big/.test(q) ? SEARCH.big : /stars/.test(q) ? SEARCH.stars : [];
+      if (/slow/.test(q)) await new Promise((ok) => setTimeout(ok, 1500));
       return send(JSON.stringify({ responseHeader: { status: 0 }, response: { numFound: docs.length, start: 0, docs } }));
     }
     const m = u.pathname.match(/^\/metadata\/([^/]+)$/);
     if (m) return send(JSON.stringify(META[decodeURIComponent(m[1])] || {}));
     if (u.pathname === `/cors/${ARC.id}/${ARC.id}.asr.vtt`) return send(VTT, "text/vtt");
     if (u.pathname === `/cors/${ARC.id}/${ARC.id}.ogg`) {
-      if (arc.sound === "fail") return send("busy", "text/plain", 503);
+      if (arc.sound === "fail") { arc.refused.push(req.url()); return send("busy", "text/plain", 503); }
       if (arc.sound === "junk") return send(Buffer.from("not sound at all ".repeat(500)), "audio/ogg");
       if (arc.sound === "slow") await new Promise((ok) => setTimeout(ok, arc.slowMs || 4000));
       return send(starsOgg, "audio/ogg").catch(() => {});   // (stopped by the page meanwhile)
     }
+    arc.refused.push(req.url());
     return send("no such file", "text/plain", 404);
   });
 }
@@ -989,8 +997,8 @@ const fillIn = (page, sel, v) => page.fill(sel, v, { timeout: 5000 }).catch(() =
 const arcOpen = async (w = 1280, h = 1000, sound = "ok") => {
   const arc = { sound };
   const o = await open(w, h, { midi: "refuse" }, (ctx) => archive(ctx, arc));
-  // (a refused file is logged by the browser without its address: those are this test's own 503s and 404s)
-  o.real = () => o.errors.filter((e) => !/archive\.org/.test(e) && !/Failed to load resource/.test(e));
+  // (the browser logs each refused request: those this test refused on purpose are not faults)
+  o.real = () => o.errors.filter((e) => !arc.refused.some((u) => e.endsWith(" " + u)));
   return { ...o, arc };
 };
 async function arcSearch(page, words, wide = false) {
@@ -1026,8 +1034,32 @@ function hz(x, rate = 44117.6) {
         "the archive's search is on the page, and says only items marked public domain are offered", (await txt(page, "#archive .hint")).trim());
   await arcSearch(page, "stars");
   const results = await page.locator("#arc-results li").allTextContents();
-  check(results.length === 2 && results.some((t) => t.includes(ARC.title) && t.includes("1955") && /public domain/i.test(t)) && !results.some((t) => /Not Free/.test(t)),
-        "a search lists only the items marked public domain, with title, year and licence", JSON.stringify(results));
+  check(results.length === 2 && results.some((t) => t.includes(ARC.title) && t.includes("1955") && /public domain/i.test(t)) && !results.some((t) => /Not Free|Half Free/.test(t)),
+        "a search lists only the items marked public domain, with title, year and licence (not one whose licences are free and not free)", JSON.stringify(results));
+  {
+    const lic = await page.evaluate(async () => {
+      const a = await import("./archive.js"), r = {};
+      for (const u of ["https://creativecommons.org/licenses/by/4.0/?publicdomain", "https://example.org/creativecommons.org/publicdomain/zero/",
+                       "HTTP://CreativeCommons.org/publicdomain/zero/1.0/", "http://creativecommons.org/publicdomain/zero/1.0/",
+                       "https://creativecommons.org/publicdomain/mark/1.0/", "http://creativecommons.org/licenses/publicdomain/"]) r[u] = a.isFree(u);
+      r.cc0 = a.licenceWord("https://creativecommons.org/publicdomain/zero");
+      try { await a.item("Closed1950"); r.closed = "opened"; } catch (e) { r.closed = e.why; }
+      return r;
+    });
+    const v = Object.values(lic);
+    check(JSON.stringify(v.slice(0, 6)) === "[false,false,false,true,true,true]" && lic.cc0 === "CC0" && lic.closed === "licence",
+          "the licence check: a CC BY with \"publicdomain\" in its query, another host's path, an upper-case address are not free; CC0 is named CC0; an item not free opened by its id is refused",
+          JSON.stringify(lic));
+  }
+  // a second search while the first is under way: the first is dropped, the second's results are the ones shown
+  await fillIn(page, "#arc-words", "slow");
+  await press(page, "#arc-search");
+  await page.waitForTimeout(100);
+  await arcSearch(page, "stars");
+  await page.waitForTimeout(2000);
+  const again = await page.locator("#arc-results li").allTextContents();
+  check(again.length === 2 && !again.some((t) => /Too Late/.test(t)) && /2 items/.test(await txt(page, "#arc-status")),
+        "a search made while another is under way: the first is dropped, the second's results shown", `${JSON.stringify(again)} | ${await txt(page, "#arc-status")}`);
   check(results.some((t) => t.includes('<img src=x onerror="window.pwned=1">')) && await page.evaluate(() => !window.pwned && !document.querySelector("#arc-results img")),
         "a title that is HTML is shown as its text, never run", JSON.stringify(results));
   const sent = arc.log.find((l) => l.url.includes("advancedsearch"));
@@ -1079,6 +1111,10 @@ function hz(x, rate = 44117.6) {
   s = await state(page);
   check(s.reels.length === 2 && arc.log.filter((l) => l.url.includes(".ogg")).length === 1 && JSON.stringify(s.sources) === JSON.stringify([want]),
         "a second passage of the same item: made from the sound already in, one source in the list", `${arc.log.filter((l) => l.url.includes(".ogg")).length} fetches; ${(s.sources || []).length} sources`);
+  const held = (await state(page)).archive?.held;
+  await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
+  const after = (await state(page)).archive?.held;
+  check(held > 80 && held < 100 && after === 0, "the decoded sound is held while its item is open (90 s here), and let go once it is left", `${held} -> ${after}`);
 
   // kept across a reload, and in a reels file
   await page.waitForFunction(() => window.reelsPage.state().saved, null, { timeout: 10000 }).catch(() => {});
@@ -1109,11 +1145,13 @@ function hz(x, rate = 44117.6) {
       { name: "ELSEWHERE", source: { id: "x1", title: "Elsewhere", licence: ARC.pd, url: "https://example.com/details/x1" } },
       { name: "LONG", source: { id: ARC.id, title: "T".repeat(5000), licence: ARC.pd, url: want.url } },
       { name: "NOT FREE", source: { id: ARC.id, title: "x", licence: "http://creativecommons.org/licenses/by/4.0/", url: want.url } },
-      { name: "GOOD", source: want }]));
-    await o.page.waitForFunction(() => window.reelsPage.state().reels.length === 4 && window.reelsPage.state().ready, null, { timeout: 10000 }).catch(() => {});
-    const u = await state(o.page), note = await txt(o.page, "#note");
-    check(JSON.stringify(u.reels.map((x) => !!x.source)) === "[false,false,false,true]" && /ELSEWHERE \(its source\)/.test(note) && /NOT FREE \(its source\)/.test(note),
-          "a reels file with a source that is not an archive.org link, too long, or not free: that source dropped, and said", `${JSON.stringify(u.sources)}; "${note}"`);
+      { name: "GOOD", source: want }, { name: "LINES", source: { ...want, title: "Line one\nLine two\u0007" } }]));
+    await o.page.waitForFunction(() => window.reelsPage.state().reels.length === 5 && window.reelsPage.state().ready, null, { timeout: 10000 }).catch(() => {});
+    const u = await state(o.page), note = await txt(o.page, "#note"), cr = await o.page.evaluate(() => window.reelsPage.credits());
+    check(JSON.stringify(u.reels.map((x) => !!x.source)) === "[false,false,false,true,true]" && /ELSEWHERE \(its source\)/.test(note) && /NOT FREE \(its source\)/.test(note) &&
+          u.reels[4].source.title === "Line one Line two" && !/[\u0000-\u0009\u000b-\u001f]/.test(cr) && cr.split("\n").length === 3,
+          "a reels file with a source that is not an archive.org link, too long, or not free: that source dropped, and said; a title with line breaks in it: one line",
+          `${JSON.stringify(u.sources)}; "${note}"; ${JSON.stringify(cr)}`);
     await o.ctx.close();
   }
 }
@@ -1128,11 +1166,30 @@ for (const [sound, what] of [["fail", "a fetch that fails"], ["junk", "a sound t
   const alert = await txt(page, "#arc-alert"), href = await page.locator("#arc-alert a").getAttribute("href", { timeout: 2000 }).catch(() => null);
   check(/download it, then drop the file here/i.test(alert) && href === `https://archive.org/details/${ARC.id}` && (await state(page)).reels.length === 0 && real().length === 0,
         `${what}: said in words, with the item's page and "download it, then drop the file here"`, `${alert} | ${href} | ${real().join(" | ")}`);
-  if (sound === "junk") {                         // the file downloaded by hand and dropped: its source goes with it
-    await page.setInputFiles("#file", { name: `${ARC.id}.ogg`, mimeType: "audio/ogg", buffer: starsOgg });
-    await settle(page, 1).catch(() => {});
+  // the file downloaded by hand: dropped on the page (by its name), or chosen from the item (a phone has no drop
+  // area in view); either way its sound is the item's, and the passage chosen by its words becomes the reel
+  const file = { name: `${ARC.id}.ogg`, mimeType: "audio/ogg", buffer: starsOgg };
+  if (sound === "junk") await page.setInputFiles("#file", file);
+  else await page.setInputFiles("#arc-alert input[type=file]", file, { timeout: 5000 }).catch(() => {});
+  await arcSoundIn(page);
+  const inBefore = (await state(page)).reels.length;
+  await arcStarsPicked(page);
+  await press(page, "#arc-make");
+  await settle(page, 1).catch(() => {});
+  {
+    const s = await state(page), r = s.reels[0] || {};
+    const f = hz(await page.evaluate(() => Array.from(window.reelsPage.render(Math.round(44117.6 * 3), { reel: 0 }) || [])));
+    check(inBefore === 0 && r.source && r.source.id === ARC.id && r.t1 - r.t0 > 2 && r.t1 - r.t0 < 3.5 && f > 600 && f < 720,
+          `then the file by hand (${sound === "junk" ? "dropped on the page" : "chosen from the item"}): the chosen passage becomes the reel, with its source`,
+          `${inBefore} reels before; trim ${r.t0?.toFixed(2)}..${r.t1?.toFixed(2)}, ${f.toFixed(0)} Hz, ${JSON.stringify(r.source)}; ${await txt(page, "#arc-alert")}`);
+  }
+  if (sound === "junk") {                         // another item opened: a file of that name is just a file now
+    await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
+    await arcItem(page, "Fire");
+    await page.setInputFiles("#file", file);
+    await settle(page, 2).catch(() => {});
     const s = await state(page);
-    check(s.reels[0] && s.reels[0].source && s.reels[0].source.id === ARC.id, "that file, downloaded and dropped here: the reel still records its source", JSON.stringify(s.sources));
+    check(s.reels.length === 2 && !s.reels[1].source, "once another item is open, a file of the first item's name is taken as any file, with no source", JSON.stringify(s.reels.map((x) => x.source)));
   }
   await ctx.close();
 }
@@ -1161,17 +1218,52 @@ for (const [sound, what] of [["fail", "a fetch that fails"], ["junk", "a sound t
   await arcItem(page, "A Very Long Film");
   const big = (await txt(page, "#arc-media")) + " " + (await txt(page, "#arc-warn"));
   const link = await page.locator("#arc-warn a").getAttribute("href", { timeout: 2000 }).catch(() => null);
-  check(/900\sMB/.test(big) && /too big/i.test(big) && /download it, then drop the file here/i.test(big) && link === "https://archive.org/details/BigFilm900" &&
-        !(await page.locator("#arc-fetch").isVisible()), "a film of 900 MB: its size, too big to fetch here, its page and \"download it, then drop the file here\"", big);
+  check(/900\sMB/.test(big) && /too big/i.test(big) && /cut the part you want/i.test(big) && link === "https://archive.org/details/BigFilm900" &&
+        !(await page.locator("#arc-fetch").isVisible()) && await page.locator("#arc-warn input[type=file]").count() === 1,
+        "a film of 900 MB: its size, too big to fetch or open here, its page, cut the part you want and choose that", big);
+  await page.setInputFiles("#arc-warn input[type=file]", { name: "my-cut.ogg", mimeType: "audio/ogg", buffer: starsOgg }, { timeout: 5000 }).catch(() => {});
+  await arcSoundIn(page);
+  await press(page, "#arc-make");
+  await settle(page, 1).catch(() => {});
+  {
+    const s = await state(page);
+    check(s.reels.length === 1 && s.reels[0].source && s.reels[0].source.id === "BigFilm900" && s.reels[0].source.title === "A Very Long Film (1949)",
+          "a piece of it cut elsewhere and chosen there: its reel records the item as its source", JSON.stringify(s.sources));
+  }
   await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
   await arcItem(page, "A Long Film");
   const mid = (await txt(page, "#arc-media")) + " " + (await txt(page, "#arc-warn")), btn = await txt(page, "#arc-fetch");
   check(/120\sMB/.test(mid) && (await page.locator("#arc-warn").isVisible()) && /anyway/i.test(btn) && /CC0/.test(await txt(page, "#arc-meta")),
         "a film of 120 MB: a warning, and fetched only if the person asks again", `${mid} | ${btn}`);
+  await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
+  await arcItem(page, "Two Hours");
+  const long = (await txt(page, "#arc-media")) + " " + (await txt(page, "#arc-warn"));
+  check(/2:00:30/.test(long) && /30 minutes/.test(long) && !(await page.locator("#arc-fetch").isVisible()) && await page.locator("#arc-warn input[type=file]").count() === 1,
+        "an item two hours long (43 MB): its length, longer than this page opens (30 minutes), not offered to fetch", long);
   await page.waitForTimeout(500);
-  check(!arc.log.some((l) => /\/cors\/BigFilm/.test(l.url)) && real().length === 0, "neither big film was fetched", arc.log.map((l) => l.url).join(" "));
+  check(!arc.log.some((l) => /\/cors\/(BigFilm|TwoHours)/.test(l.url)) && real().length === 0, "neither big film nor the long item was fetched", arc.log.map((l) => l.url).join(" "));
   await ctx.close();
 }
+// a size that lies (the file is bigger than the item says, and than the page takes) and details too long: refused
+// on the way, with the caps made small for the test (window.reelsArchiveCaps)
+{
+  const { page, ctx, real } = await arcOpen();
+  await arcSearch(page, "stars");
+  await arcItem(page, ARC.title);
+  await page.evaluate(() => { window.reelsArchiveCaps = { media: 50000 }; });
+  await press(page, "#arc-fetch");
+  await arcSoundIn(page);
+  const said = await txt(page, "#arc-alert");
+  const json = await page.evaluate(async () => {
+    window.reelsArchiveCaps = { json: 300 };
+    const a = await import("./archive.js");
+    try { await a.item("WhyStudy1955_2"); return "read"; } catch (e) { return e.why + ": " + e.message; }
+  });
+  check(/too big/i.test(said) && !/is in/.test(await txt(page, "#arc-media")) && (await state(page)).reels.length === 0 && /^odd: .*too much/.test(json) && real().length === 0,
+        "a file bigger than the page takes, whatever size it was said to be, is refused on the way; so are details too long", `${said} | ${json}`);
+  await ctx.close();
+}
+
 // how the archive looks, at 1280 and 390: results, an item with its words and a word found, a fetch under way, too big,
 // a failed fetch, the sources
 for (const w of [1280, 390]) {
