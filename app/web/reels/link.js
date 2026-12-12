@@ -11,15 +11,16 @@
 // none, nomidi, denied, other, two, old, big, refused, ended, dropped, flash, odd).
 //
 // The waits: a request is given 3 s before it is sent again, three times in all (the companion page gives 1 s), so a
-// data frame lost is sent again within the FM-1's five seconds. A begin is answered only once the FM-1 has erased
-// the sectors the bank will cover (up to 38: about a second) and a commit once TAPE has checked the whole bank (a
-// few hundred milliseconds): those two are given four times as long. window.reelsLinkMs, if set, is a test's
-// shorter wait.
+// data frame or a commit lost is sent again within the FM-1's five seconds (a commit needs a few hundred
+// milliseconds: TAPE checks the whole bank). A begin is answered only once the FM-1 has erased the sectors the bank
+// will cover (up to 38: about a second expected), and is given twice as long; a begin sent again while it erases is
+// harmless (the same begin answers where the write stands). So silence costs at most 18 s at a begin, 9 s at a data
+// frame and 9 s at the commit before the page says so. window.reelsLinkMs, if set, is a test's shorter wait.
 import { Companion, CompanionError, findCompanions, crc32 } from "../companion/companion.js";
 import { bankRoom } from "./bank.js";
 
 const READ = 1, SUM = 2, BEGIN = 3, DATA = 4, COMMIT = 5, DELETE = 6, CHUNK = 512, STUCK = 4;
-const WAIT = () => globalThis.reelsLinkMs || 3000, SLOW = 4;
+const WAIT = () => globalThis.reelsLinkMs || 3000, BEGIN_WAIT = 2, TRIES = 3;
 const p32 = (v) => [v & 0xff, v >> 8 & 0xff, v >> 16 & 0xff, v >>> 24 & 0xff];
 const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -70,8 +71,11 @@ export function link(where) {
       throw dropped();
     }
   }
-  let loading = false;                           // (what "stopped answering" means depends on it)
-  const dropped = () => new LinkError("dropped", where === "emu" ?
+  let loading = false, starting = false;         // (what "stopped answering" means depends on them)
+  const dropped = () => starting ? new LinkError("dropped",
+    `${The} did not answer when the load began, so nothing on it changed by this try. ` +
+      (where === "emu" ? "Keep its tab open and switched on, and try again." : "Check its USB cable and try again.")) :
+    new LinkError("dropped", where === "emu" ?
     `The emulator stopped answering${loading ? " partway through the load" : ""}. Keep its tab open and switched on, and try again.` :
     loading ? "The FM-1 stopped answering partway through the load. Five seconds after it last heard from this page it gives up the load, " +
       "and then has no reels of yours until they are loaded again. Check its USB cable and try again." :
@@ -80,6 +84,9 @@ export function link(where) {
   // page or tool): what came is erased
   const ended = () => new LinkError("ended", `${The} ended the load partway (switched off and on, or another page or tool used it), ` +
     `so it has no reels of yours now. Try again.`);
+  // the load given up on the FM-1 a second time (its five seconds passed): the link, not its memory
+  const gaveUp = () => new LinkError("dropped", `The link to ${the} dropped while the reels went, and ${the} gave up the load, ` +
+    `so it has no reels of yours now. ${where === "emu" ? "Keep its tab open and switched on" : "Check its USB cable"}, and try again.`);
 
   // a status (docs/COMPANION.md) at a step of a request, in words
   function words(st, step = "", n = 0) {
@@ -123,16 +130,29 @@ export function link(where) {
     return dev;
   }
   const op = (d, o, body = []) => ask(() => d.c.fileOp(o, d.i, body));
-  async function slow(d, o, body = []) {         // (a begin's erase, a commit's check: waited for longer)
-    d.c.timeout = SLOW * WAIT();
-    try { return await op(d, o, body); } finally { d.c.timeout = WAIT(); }
+  async function begin(d, body, first) {         // (its erase: waited for longer)
+    d.c.timeout = BEGIN_WAIT * WAIT();
+    starting = first;
+    try { return await op(d, BEGIN, body); } finally { d.c.timeout = WAIT(); starting = false; }
+  }
+  // the commit, sent up to three times by hand: [status, the try that was answered (0: the first)]
+  async function commit(d) {
+    d.c.tries = 1;
+    try {
+      for (let t = 0; ; t++) {
+        try { return [(await op(d, COMMIT))[0], t]; }
+        catch (e) { if (e.why !== "dropped" || t === TRIES - 1) throw e; }
+      }
+    } finally { d.c.tries = TRIES; }
   }
 
   // the bank, whole: begin (it resumes a write cut short), the data in order, commit; onProgress(bytes gone, all).
   // The FM-1 ends a load five seconds after its last frame and erases what came, but the platform still offers to
-  // resume the write: its first data frame is then refused (6), or a commit with nothing left to send is (6). A
-  // write that ended on the FM-1 otherwise (switched off and on) answers a frame with 7 and next 0. Each of those
-  // begins once more from the start, once; a frame that does not move the write on, a few times over, ends it.
+  // resume the write: its first data frame is then refused (6); so is a commit after a resumed begin, or one that
+  // came only on a second try (its first frame lost, the five seconds gone meanwhile). A write that ended on the FM-1
+  // otherwise (switched off and on) answers a frame with 7 and next 0. Each of those begins once more from the start,
+  // once; a frame that does not move the write on, a few times over, ends it. A 6 at the commit is the bank refused
+  // only when it answered the first try after a fresh begin.
   async function load(bytes, onProgress) {
     const d = await found();
     if (bytes.length > d.room) throw words(4, "", bytes.length);
@@ -140,7 +160,7 @@ export function link(where) {
     loading = true;
     try {
       for (let again = false; ; again = true) {
-        let [st, b] = await slow(d, BEGIN, [...p32(n), ...p32(crc)]);
+        let [st, b] = await begin(d, [...p32(n), ...p32(crc)], !again);
         if (st) throw words(st, "begin", n);
         let next = u32(b, 0), stuck = 0, gone = false;
         const resumed = next > 0;
@@ -149,8 +169,8 @@ export function link(where) {
           const at = next;
           [st, b] = await op(d, DATA, [...p32(at), ...bytes.subarray(at, at + CHUNK)]);
           const now = b.length >= 4 ? u32(b, 0) : 0;
-          if (st === 6 || (st === 7 && now === 0 && at > 0)) {
-            if (again) throw st === 6 ? words(6, "data") : ended();
+          if (st === 6 || (st === 7 && now === 0)) {
+            if (again) throw st === 6 ? gaveUp() : ended();
             gone = true;
             break;
           }
@@ -161,8 +181,12 @@ export function link(where) {
           if (onProgress) onProgress(next, n);
         }
         if (gone) continue;
-        [st] = await slow(d, COMMIT);
-        if (st === 6 && resumed && !again) continue;
+        let t;
+        [st, t] = await commit(d);
+        if (st === 6 && (resumed || t > 0)) {
+          if (!again) continue;
+          throw gaveUp();
+        }
         if (st === 7) {                          // (sent again, its first answer lost: the FM-1's sum says if it took it)
           const [s2, b2] = await op(d, SUM);
           if (!s2 && u32(b2, 0) === n && u32(b2, 4) === crc) return;

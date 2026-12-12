@@ -68,12 +68,15 @@ function fakeMidi({ midi, room, ms, twins = false }) {
   //   the commit, unheard), deaf (nothing heard)
   //   endAfter (that many data frames, then the write ends on the device: switched off and on, a delete from another
   //   tab; frames after it are answered 7 with next 0), endAlways (every data frame finds the write ended)
-  //   loseCommit (one commit done, its answer lost); readStatus (every read and sum answered so); claims (the size it
+  //   loseCommit (one commit done, its answer lost); unheardCommit (one commit frame never heard); lapseAfter (ms
+  //   without a begin or data frame after which the load has ended, as the FM-1's five seconds); dataSix (every data
+  //   frame refused with 6); deafBegin (begins never heard); readStatus (every read and sum answered so); claims (the size it
   //   says its file has)
   //   counted: begins, beginFrames (every begin heard, sent again or not), fresh (begins that started anew), statuses
   function device(name, tag) {
     const dev = { room, bank: new Uint8Array(0), busy: false, refuse: false, dropAfter: -1, dropAtCommit: false, lapseMs: 100, deaf: false,
       slowMs: 0, beginMs: 0, limit: Infinity, endAfter: -1, endAlways: false, loseCommit: false, readStatus: 0, claims: null,
+      unheardCommit: false, lapseAfter: Infinity, last: 0, dataSix: false, deafBegin: false,
       loading: false, frames: 0, begins: 0, beginFrames: 0, fresh: 0, statuses: [] };
     const heard = new Set();
     const input = { id: "fake-in" + tag, name, type: "input", state: "connected", connection: "open", onmidimessage: null,
@@ -105,6 +108,9 @@ function fakeMidi({ midi, room, ms, twins = false }) {
         return st(0, ...p32(off), ...dev.bank.subarray(off, off + n));
       }
       if (op === 2) return dev.readStatus ? st(dev.readStatus) : st(0, ...p32(size), ...p32(crc32(dev.bank)));
+      if (dev.loading && Date.now() - dev.last > dev.lapseAfter) { dev.loading = false; dev.bank = new Uint8Array(0); }   // (its five seconds)
+      if (op === 3 && dev.deafBegin) return;
+      if (op === 3 || op === 4) dev.last = Date.now();
       if (op === 3) {
         dev.beginFrames++;
         const size = u32(b, 3), crc = u32(b, 7);
@@ -126,6 +132,7 @@ function fakeMidi({ midi, room, ms, twins = false }) {
         if (dev.dropAfter >= 0 && ++dev.frames > dev.dropAfter) { dev.dropAfter = -1; return lapse(); }
         if (dev.dropAfter < 0) dev.frames++;
         if (d.length > cw.size - off) return st(4, ...p32(cw.next));
+        if (dev.dataSix) { cw.on = false; return st(6, ...p32(0)); }
         const skip = cw.next - off;
         if (d.length > skip) {
           if (dev.busy) return st(1, ...p32(cw.next));
@@ -136,6 +143,7 @@ function fakeMidi({ midi, room, ms, twins = false }) {
       }
       if (op === 5) {
         if (dev.dropAtCommit) { dev.dropAtCommit = false; return lapse(); }
+        if (dev.unheardCommit) { dev.unheardCommit = false; dev.statuses.push("5:unheard"); return; }
         if (!cw.on || cw.next !== cw.size) return st(7);
         if (dev.busy) return st(1);
         cw.on = false;
@@ -557,7 +565,7 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   await press(page, "#load");
   await linkDone(page);
   check(/holds/.test(await txt(page, "#link-alert")) && /12,707/.test(await txt(page, "#link-alert")), "a begin refused as too big (4): said with both figures", await words(page));
-  await fm1(() => { window.fm1.limit = Infinity; window.fm1.beginMs = 700; });
+  await fm1(() => { window.fm1.limit = Infinity; window.fm1.beginMs = 500; });
   k0 = await k();
   await press(page, "#load");
   await linkDone(page);
@@ -565,6 +573,38 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   check(got - k0.beginFrames === 1 && /Loaded 2 reels/.test(await words(page)), "a begin slower than the other answers (the erase) is waited for, not sent again",
         `${got - k0.beginFrames} begins sent; ${await words(page)}`);
   await fm1(() => { window.fm1.beginMs = 0; });
+  // a commit frame lost once: sent again within the FM-1's five seconds it is taken; after them the FM-1 has ended the
+  // load and answers 6, which is not the bank refused: one fresh begin, and loaded
+  for (const [lapseAfter, what, fresh] of [[3000, "within the lapse: taken on the second try", 1], [150, "after the lapse: 6 on the retry, a fresh begin", 2]]) {
+    k0 = await k();
+    await page.evaluate((l) => Object.assign(window.fm1, { unheardCommit: true, lapseAfter: l }), lapseAfter);
+    await press(page, "#load");
+    await linkDone(page);
+    got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
+    check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:unheard") && got.fresh - k0.fresh === fresh && /Loaded 2 reels/.test(await words(page)),
+          `a commit frame lost once, ${what}; loaded`, `fresh +${got.fresh - k0.fresh}; ${got.st.slice(k0.n).filter((x) => x.startsWith("5")).join(" ")}; ${await words(page)}`);
+  }
+  await fm1(() => { window.fm1.lapseAfter = Infinity; });
+  // a 7 with next 0 on the very first data frame: a fresh begin too
+  k0 = await k();
+  await fm1(() => { window.fm1.endAfter = 0; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh }));
+  check(same(got.dev, loaded) && got.fresh - k0.fresh === 2 && /Loaded 2 reels/.test(await words(page)),
+        "the write ended before its first frame (7, next 0, at 0): a fresh begin, and loaded", `fresh +${got.fresh - k0.fresh}; ${await words(page)}`);
+  // 6 in the data after the fresh begin too: said as the link, not the memory
+  await fm1(() => { window.fm1.dataSix = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/dropped/.test(await txt(page, "#link-alert")) && !/memory/.test(await txt(page, "#link-alert")),
+        "6 in the data on the second pass too: said as the link dropping, not the memory", await words(page));
+  await fm1(() => { window.fm1.dataSix = false; window.fm1.deafBegin = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/nothing on it changed/.test(await txt(page, "#link-alert")) && !/no reels of yours/.test(await txt(page, "#link-alert")),
+        "a begin never answered: the FM-1 still has what it had", await words(page));
+  await fm1(() => { window.fm1.deafBegin = false; });
 
   await fm1(() => { window.fm1.slowMs = 6; });
   await press(page, "#load");
