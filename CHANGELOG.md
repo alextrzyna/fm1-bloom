@@ -1,6 +1,6 @@
 # Changelog
 
-## Next (not released)
+## 0.6 (beta)
 
 - **Locks.** A step can have its own sound. Hold a step and press EDIT: the knobs are the sound's settings for that
   step alone (EDIT again: the next four). ENV with the step held: its PAN, SPACE and ECHO. PRESET with the step

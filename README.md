@@ -56,7 +56,7 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
   sounds and settling on the lines as it rings down. Each model has its own colour and pattern. When more than
   one part plays, the plate becomes six strips, one a part, so you can see who is playing (HOME chooses).
 - **A sequencer:** six tracks (four sounds, the kit and the tape's voices) of up to 64 steps, six patterns a project chained
-  into a song, four projects that save themselves, and a demo song built in (hold HOME, tap the fifth white key, PLAY). Each track has its own pan, width, room and echo, and any step can have its own sound: hold it and turn a knob to lock a setting to that step, or turn PRESET to give it another sound. Tap steps on the white keys or record what you play; PLAY, REC and SEQ work as they do on
+  into a song, four projects that save themselves, and a demo song built in (hold HOME, tap the fifth white key, PLAY). A new FM-1 starts in it: press PLAY. Each track has its own pan, width, room and echo, and any step can have its own sound: hold it and turn a knob to lock a setting to that step, or turn PRESET to give it another sound. Tap steps on the white keys or record what you play; PLAY, REC and SEQ work as they do on
   the FM-1's other grooveboxes. It follows MIDI clock.
 - **An arpeggiator** on the ARP button: up, down, up and down or random, over one to three octaves.
 - **Pitch bend and sustain pedal** over MIDI, on every part. Bend moves notes that are already sounding.

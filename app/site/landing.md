@@ -14,7 +14,8 @@ a single pass, with no overdubs. Or [watch it on YouTube](https://www.youtube.co
 arpeggiator, a driven bass, a pad that pumps under the kick, and the sustain pedal.
 
 [The sequencer video](https://youtube.com/shorts/ptgQUpz_t0c) shows what version 0.5 added, and the sequencer start to finish: a pattern made by
-hand, then the demo song that comes with BLOOM (hold HOME, tap the fifth white key, press PLAY).
+hand, then the demo song that comes with BLOOM (hold HOME, tap the fifth white key, press PLAY). The first time you
+start BLOOM it opens that song for you: press PLAY.
 
 [Another video](https://youtube.com/shorts/9cYPNDdh0mE) shows what version 0.4 added: when more than one part plays, the screen
 becomes strips of sand, one a part, each moved by how loud its part is.
