@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLOOM: BLOOM manual</title>
+<meta name="description" content="BLOOM manual for BLOOM, a firmware for the M-VAVE FM-1.">
+<style>
+/* paper and ink: warm white paper, ink-blue type, vermilion for what is played, mustard for asides; a shade of the
+   paper for code and callouts (CTL-1's; a firmware may restyle its site) */
+:root {
+  --paper: #fbf8f1; --sheet: #efe9dc; --rule: #ddd4c2; --ink: #1e2b5a; --muted: #5d6585;
+  --hot: #e5482e; --hot-t: #f8d3c9; --cool: #d9a21b; --cool-t: #f5e4b8;
+  --hot-ink: #c23a22;                                 /* the vermilion as text: 4.5:1 on the paper */
+  color-scheme: light;
+}
+body {
+  background: var(--paper); color: var(--ink); margin: 0;
+  font: 400 17px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  padding-inline: 16px; padding-block: 32px 64px;
+}
+main { max-width: 46rem; margin: 0 auto; }
+.page > .site { max-width: 46rem; margin-inline: auto; }
+main:focus { outline: none; }
+h1, h2, h3 { font-family: inherit; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2.2rem; font-weight: 700; margin: 0 0 .4rem; letter-spacing: .02em; }
+h2 { font-size: 1.3rem; font-weight: 700; margin: 3rem 0 .8rem; padding-top: .8rem; border-top: 2px solid var(--ink); }
+h2 .num { color: var(--hot); margin-right: .5em; font-variant-numeric: tabular-nums; }
+h3 { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 .5rem; }
+p, li { max-width: 65ch; }
+p { margin: 0 0 1rem; }
+ul, ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+li { margin: .2rem 0; }
+li::marker { color: var(--hot); }
+strong { font-weight: 700; }
+a { color: var(--ink); text-decoration-color: var(--hot); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { background: var(--hot-t); }
+:focus-visible { outline: 3px solid var(--hot-ink); outline-offset: 2px; }
+.skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 1; }
+.skip:focus { top: 0; }
+code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; }
+code { background: var(--sheet); padding: .08em .35em; border-radius: 3px; }
+pre { background: var(--sheet); border-radius: 6px; padding: 14px 16px; overflow-x: auto; line-height: 1.45; margin: 0 0 1.2rem; }
+pre code { background: none; padding: 0; font-size: inherit; }
+hr { display: none; }
+.table { overflow-x: auto; margin: 0 0 1.3rem; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .7rem .45rem 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; color: var(--muted); border-bottom: 2px solid var(--ink); }
+td:first-child { white-space: nowrap; }
+.lede { margin-bottom: 1.6rem; }
+.status { background: var(--sheet); border-radius: 6px; padding: 12px 16px; }
+.status p { margin: 0; }
+.site { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.2rem; margin: 0 0 1.6rem; padding-bottom: .5rem; border-bottom: 2px solid var(--ink); }
+.site .home { font-size: 1.1rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); text-decoration: none; }
+.site .home:hover { color: var(--hot-ink); background: none; }
+.site nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .92rem; }
+.site nav a { color: var(--ink); text-underline-offset: 3px; }
+.site nav a[aria-current] { text-decoration: none; color: var(--hot-ink); }
+a.home { color: inherit; text-decoration: none; }
+a.home:hover { background: none; color: var(--hot-ink); }
+main > a.home { display: inline-block; font-size: .9rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 .4rem; }
+.callout { border-left: 4px solid var(--cool); background: var(--cool-t); padding: 10px 16px; margin: 0 0 1.2rem; max-width: 65ch; border-radius: 0 6px 6px 0; }
+.callout p { margin: 0; }
+details { background: var(--sheet); border-radius: 6px; padding: 0 16px; margin: 0 0 1.2rem; }
+details > summary { cursor: pointer; padding: 10px 0; }
+details[open] > summary { margin-bottom: .4rem; }
+details > :last-child { margin-bottom: 1rem; }
+.swatch { display: inline-block; width: .7em; height: .7em; margin-right: .4em; vertical-align: .02em; }
+nav.contents ol { columns: 2 14rem; column-gap: 2rem; padding-left: 1.3rem; }
+.figs { display: flex; flex-wrap: wrap; gap: 20px; margin: .4rem 0 1.6rem; }
+figure { margin: 0; flex: 0 1 auto; }
+figure img { display: block; max-width: 100%; height: auto; }
+figure.shot img { width: 300px; image-rendering: pixelated; border-radius: 4px; box-shadow: 0 0 0 1px var(--rule); }
+figure.wide { flex-basis: 100%; }
+figure.wide img { width: 100%; }
+figcaption { color: var(--muted); font-size: .88rem; margin-top: .4rem; max-width: 300px; }
+figure.wide figcaption { max-width: none; }
+nav.contents li { break-inside: avoid; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<div class="page">
+<main id="content" tabindex="-1">
+<a class="home" href="../">BLOOM</a>
+<h1>BLOOM manual</h1>
+<p>BLOOM is an instrument of resonators for the M-VAVE FM-1: strings, gongs, bowls and bars, drums, and a tape deck of old voices, through a delay, a room and tape wow.</p>
+<h2 id="the-screen">The screen</h2>
+<div class="figs"><figure class="shot"><img src="img/screen-gong.png" alt="BLOOM&#x27;s screen: the sound&#x27;s number and name at the top, the plate in the middle, four values with bars at the bottom" loading="lazy"><figcaption>BOWED GONG</figcaption></figure></div>
+<ul><li><strong>Top:</strong> the sound's number and name, and its model on the right.</li><li><strong>Middle:</strong> the plate. Sand lies on the lines where a vibrating plate is still. While a note sounds the sand is thrown about, and as it rings down it settles into a figure picked by the note. Each model has its own colour.</li><li><strong>Bottom:</strong> the four values the knobs change on this page, each with its name, number and a bar. Under them, four marks show which page you are on. EDITED appears when there are changes you have not saved. At the right, the number of voices sounding and the processor's load.</li></ul>
+<p><strong>Every part at once.</strong> When more than the chosen sound is playing (the sequencer runs, or notes come in on MIDI channels 2 to 4 or 10), the plate gives way to six strips of sand, one a part: tracks 1 to 4, the kit and the tape track, marked at the left. Each strip has its sound's colour and its last note's figure, and its sand is thrown about by how loud that part is now, so you can see who is playing. A few seconds after the others fall quiet, the one plate comes back. Tap <strong>HOME</strong> to choose: VIEW AUTO (as described), ALL PARTS (always the strips) or ONE SOUND (always the plate). The tape strip is the sequencer's tape track (the deck MIDI channel 5 plays); the deck on channel 6 has no strip.</p>
+<p>At power-on the name is written in sand and shaken into the first sound's figure. Any key or button skips it.</p>
+<h2 id="controls">Controls</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table: Controls (Control, What it does)"><table><thead><tr><th>Control</th><th>What it does</th></tr></thead><tbody><tr><td>PRESET</td><td>Choose a sound, 1 to 80</td></tr><tr><td>ALGO</td><td>Change this sound's model: STRING, GONG, BOWL, DRUM, KIT, TAPE. In the sequencer's view: choose the track</td></tr><tr><td>SELECT</td><td>Turn the page</td></tr><tr><td>EDIT</td><td>Next page</td></tr><tr><td>Knobs 1 to 4</td><td>Change the four values on the screen</td></tr><tr><td>OCT− / OCT+</td><td>Octave down and up (−3 to +2)</td></tr><tr><td>ARP</td><td>The arpeggiator on and off. The button stays lit while it is on</td></tr><tr><td>FX</td><td>Freeze the room: what is in it rings on without end. Press again to let it go. The button stays lit</td></tr><tr><td>PLAY</td><td>Start and stop the sequencer</td></tr><tr><td>REC</td><td>Record what you play into the sequencer. Hold it to clear a track. Held with HOME for two seconds: the open project is cleared</td></tr><tr><td>SEQ</td><td>The sequencer's view, then the song's: <a href="#the-sequencer">the sequencer</a></td></tr><tr><td>GLO</td><td>Held, with the first six white keys: mute tracks</td></tr><tr><td>HOME</td><td>Tapped: the plate shows every part, one sound, or whichever suits. Held, with the first four white keys: open project 1 to 4; with the fifth: the demo song</td></tr><tr><td>SAVE</td><td>Save all 80 sounds and the open project to the FM-1. It lights while there are unsaved changes</td></tr><tr><td>MASTER</td><td>Volume</td></tr><tr><td>Keys</td><td>Notes, from F. How hard you touch is the velocity. Lean on a held key to bow (GONG and BOWL)</td></tr></tbody></table></div>
+<p>Changes to a sound stay until you switch the FM-1 off. Press SAVE to keep them.</p>
+<p>In BLOOM 0.2 the room's freeze was on REC. It moved to FX when REC became the sequencer's.</p>
+<h2 id="pages-and-knobs">Pages and knobs</h2>
+<p>Every sound has four pages. The first two are the model's own; the last two are the same for every sound. A fifth page, ARP, belongs to the instrument and not to the sound.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table: Pages and knobs (Model, SOUND 1, SOUND 2)"><table><thead><tr><th>Model</th><th>SOUND 1</th><th>SOUND 2</th></tr></thead><tbody><tr><td>STRING</td><td>DECAY, BRIGHT, PLUCK, TENSION</td><td>BUZZ, STIFF, BODY, CHORUS</td></tr><tr><td>GONG</td><td>DECAY, BRIGHT, MALLET, BLOOM</td><td>INHARM, SIZE, BOW, CHORUS</td></tr><tr><td>BOWL</td><td>DECAY, BRIGHT, MALLET, BOW</td><td>BEAT, MATERIAL, ATTACK, CHORUS</td></tr><tr><td>DRUM</td><td>DECAY, OVERTONE, SNAP, FALL</td><td>NOISE, COLOUR, N.DECAY, CHORUS</td></tr><tr><td>KIT</td><td>(none)</td><td>CHORUS</td></tr><tr><td>TAPE</td><td>REEL, TONE, SPEED, REVERSE</td><td>HOLD, WOW</td></tr></tbody></table></div>
+<div class="table" tabindex="0" role="region" aria-label="Table: Pages and knobs (Page, Knobs)"><table><thead><tr><th>Page</th><th>Knobs</th></tr></thead><tbody><tr><td>FRACTURE</td><td>ECHO (how much delay), TIME, FRACTURE (how much the repeats break into pitched grains), REGEN (how many repeats)</td></tr><tr><td>ROOM</td><td>ROOM (how much), SIZE, LEVEL (the sound's volume), OCTAVE (the sound's own octave)</td></tr><tr><td>ARP</td><td>MODE (OFF, UP, DOWN, UP DOWN, RANDOM), TEMPO (40 to 240), STEP (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), OCTAVES (1 to 3)</td></tr></tbody></table></div>
+<h3 id="the-arpeggiator">The arpeggiator</h3>
+<p>Hold keys and it plays them one at a time, in the order MODE says, over as many octaves as OCTAVES says. It plays the chosen track's sound, from the FM-1's keys and from MIDI channel 1 alike. The ARP button turns it on as it last was. Its mode, step and octaves are not saved: it starts at UP, 1/16 when the FM-1 is switched on. Its tempo is the sequencer's, and follows MIDI clock when there is one.</p>
+<h3 id="string">STRING</h3>
+<p>A string whose tension rises as it vibrates.</p>
+<ul><li><strong>TENSION:</strong> how far a hard pluck goes sharp before it settles.</li><li><strong>BUZZ:</strong> a bridge that rattles, as on a sitar or tanpura.</li><li><strong>STIFF:</strong> stiffness, from gut to piano wire.</li><li><strong>BODY:</strong> how much of a resonant body the bridge stands on.</li><li><strong>PLUCK:</strong> from a soft thumb to a hard pick.</li></ul>
+<h3 id="gong">GONG</h3>
+<p>A plate that moves its energy upward after the strike.</p>
+<ul><li><strong>BLOOM:</strong> how much the sound brightens after the hit. Low values give a bell; high values a tam-tam.</li><li><strong>INHARM:</strong> how far the overtones are from a harmonic series.</li><li><strong>SIZE:</strong> small plate to large.</li><li><strong>BOW:</strong> bowing. Lean on a held key and the gong sings.</li><li><strong>MALLET:</strong> soft to hard.</li></ul>
+<h3 id="bowl">BOWL</h3>
+<p>Bowls, bars and glass: a few tuned modes.</p>
+<ul><li><strong>BOW:</strong> how readily pressure on a held key bows it. At 0 it is only struck.</li><li><strong>BEAT:</strong> the slow beating of a real bowl.</li><li><strong>MATERIAL:</strong> wood, metal, glass.</li><li><strong>ATTACK:</strong> how fast a bowed note speaks.</li></ul>
+<p>Struck bars stop when you let the key go unless DECAY is high, as a damper would.</p>
+<h3 id="drum">DRUM</h3>
+<p>One drum.</p>
+<p>With DECAY past 70 it is a bass: it sounds for as long as its key is held (or the sustain pedal), then stops.</p>
+<ul><li><strong>OVERTONE, SNAP, FALL:</strong> the head's tone, the click, and how far the pitch falls.</li><li><strong>NOISE, COLOUR, N.DECAY:</strong> the noise, how bright it is, and how long it lasts.</li></ul>
+<h3 id="kit">KIT</h3>
+<p>Twelve drums, one on each note of the octave, in any octave:</p>
+<div class="table" tabindex="0" role="region" aria-label="Table: KIT (Note, Drum, Note, Drum)"><table><thead><tr><th>Note</th><th>Drum</th><th>Note</th><th>Drum</th></tr></thead><tbody><tr><td>C</td><td>Kick</td><td>F♯</td><td>Closed hat</td></tr><tr><td>C♯</td><td>Rim</td><td>G</td><td>Mid tom</td></tr><tr><td>D</td><td>Snare</td><td>G♯</td><td>Crash</td></tr><tr><td>D♯</td><td>Clap</td><td>A</td><td>High tom</td></tr><tr><td>E</td><td>Shaker</td><td>A♯</td><td>Open hat</td></tr><tr><td>F</td><td>Low tom</td><td>B</td><td>Ride</td></tr></tbody></table></div>
+<p>The closed hat stops the open one.</p>
+<h3 id="tape">TAPE</h3>
+<p>Six reels of narration, cut by word. Each key from the lowest F is a word; hold it and the tape runs on from there.</p>
+<ul><li><strong>REEL:</strong> STARS, SUMMER, POND, FRIENDS, EARTH, SPRING.</li><li><strong>TONE:</strong> dull to clear.</li><li><strong>SPEED:</strong> slower and lower, or faster and higher, by semitones.</li><li><strong>REVERSE:</strong> play backwards.</li><li><strong>HOLD:</strong> off, the tape runs while the key is held; on, it plays only the one word.</li><li><strong>WOW:</strong> how much the whole instrument's sound wobbles, as on a worn machine.</li></ul>
+<p>The words are in <a href="../samples/SOURCES.md">SOURCES.md</a>, with how to put in your own.</p>
+<h2 id="the-sequencer">The sequencer</h2>
+<div class="figs"><figure class="shot"><img src="img/screen-seq.png" alt="The sequencer&#x27;s view: six rows of sixteen steps, the chosen track&#x27;s sound at the top, tempo, swing, length and level at the bottom" loading="lazy"><figcaption>The sequencer</figcaption></figure></div>
+<p>BLOOM plays itself: six tracks of steps, looping. Tracks 1 to 4 are four sounds, track 5 is the kit and track 6 is the tape: its voices, a slice of the reel a note. A pattern is up to 64 sixteenth notes a track, each track with its own length, and there are six patterns, A to F.</p>
+<p><strong>The first time.</strong> Until something of yours has been saved, BLOOM starts in the demo song with PRESS PLAY on the screen. Press <strong>PLAY</strong> to hear it. To start your own, hold <strong>HOME</strong> and <strong>REC</strong> for two seconds (the screen says so while the song plays): you are in project 1, empty. <strong>EDIT</strong> takes you to the sounds; that ends the first time too.</p>
+<p><strong>The demo.</strong> Hold <strong>HOME</strong> and tap the fifth white key, then press PLAY: a whole song, made with nothing but what this chapter describes. Look through its patterns and its song, change anything; none of it is kept, and it is as it was the next time you open it. HOME and one of the first four keys takes you back to your own projects.</p>
+<p><strong>Starting over.</strong> Hold <strong>HOME</strong> and <strong>REC</strong> together for two seconds, with the sequencer stopped: the open project is emptied (every pattern, its locks, the song, the tempo, the tracks' sounds and mix) and saved so. The screen says PROJECT n CLEARED. There is no undo. The other projects are not touched. In the demo the same hold does not clear anything: it takes you back to your own project.</p>
+<p><strong>SEQ</strong> opens the sequencer's view, SEQ again shows <a href="#the-sequencer">the song</a>, and EDIT goes back to the sound. <strong>PLAY</strong> starts and stops from any view.</p>
+<div class="table" tabindex="0" role="region" aria-label="Table: The sequencer (In the sequencer&#x27;s view, What it does)"><table><thead><tr><th>In the sequencer's view</th><th>What it does</th></tr></thead><tbody><tr><td>ALGO</td><td>Choose the track: 1 to 4, the kit, or the tape. The keys, PRESET and the sound's pages follow the track</td></tr><tr><td>PRESET</td><td>The track's sound. On the tape track: one of the TAPE sounds, each a reel of voices</td></tr><tr><td>White keys</td><td>The sixteen steps on the screen. Tap one to put a note there; tap it again to take it away</td></tr><tr><td>Black keys</td><td>On the kit: choose which drum the steps are for (kick, snare, hat, open hat, clap, rim, shaker, three toms, crash)</td></tr><tr><td>OCT− / OCT+</td><td>The steps shown: 1 to 16, 17 to 32 and so on. The screen is one timeline for all six tracks, as long as the pattern's longest track. A shorter track goes round again inside it, drawn fainter where it repeats, and a key on a repeat is that track's own step. While it plays the screen follows the playhead; press OCT or touch a step and it stays on the sixteen you chose, until you stop</td></tr><tr><td>Hold a step, turn a knob</td><td>That step's NOTE, VELOCITY, LENGTH (in steps, to a quarter) and CHANCE (how often it plays)</td></tr><tr><td>Hold a step, press EDIT or ENV, turn a knob</td><td>A <a href="#the-sequencer">lock</a>: that step's own value of one of the sound's settings (EDIT, and EDIT again for the next four) or of its mix (ENV)</td></tr><tr><td>Hold a step, turn PRESET</td><td>That step plays another sound</td></tr><tr><td>Knobs 1 to 4</td><td>With no step held: TEMPO, SWING, the track's LENGTH in steps, the track's LEVEL</td></tr><tr><td>ENV</td><td>The knobs become the track's mix: PAN, WIDTH (its notes set apart left and right by pitch), SPACE (how much of it goes to the room) and ECHO (how much goes to the delay). SPACE and ECHO turned below 0 read SOUND: as the track's sound has them. ENV again: the tempo's knobs. Track 1 has no mix of its own (its sound's effects are the instrument's); the kit has PAN and SPACE, the tape PAN, SPACE and ECHO</td></tr><tr><td>SELECT</td><td>The pattern, A to F. While it plays, the new one starts on the bar. Hold GLO as you turn and the pattern you are on is copied to the one you go to</td></tr></tbody></table></div>
+<p>A tapped step gets the notes you last played on that track, up to four of them: play a chord, open the sequencer, and each tap puts that chord on a step. On the kit, a step can hold four drums.</p>
+<p><strong>Locks.</strong> A step can play with settings of its own, while the rest of the track keeps its sound: one note that rings longer, one snare thrown into the room, one step played by a different sound. Hold the step and press <strong>EDIT</strong>: the four knobs are now the first four settings of the track's sound, for this step only, and the bottom line reads LOCK STEP and the step's number. Turn one and that value is locked: it turns bright, and the step gets a dot on its row. The values you have not touched stay dim and show the track's own. EDIT again is the sound's next settings, and once more is the step's NOTE, VELOCITY, LENGTH and CHANCE again. <strong>ENV</strong> with the step held is its mix: PAN, SPACE and ECHO. <strong>PRESET</strong> with the step held gives it another sound altogether (any but a kit or a tape), and the step's other locks then belong to that sound. Let go of the step and the knobs are the tempo's again.</p>
+<p>A lock is heard on the notes that start on its step and on nothing after them. To take one lock off, hold the step, hold <strong>GLO</strong> and turn its knob (GLO and PRESET for the step's sound). To take all of a step's locks off, hold it on a lock page and press <strong>OCT−</strong>. Tapping a step away takes its locks with it, clearing a track clears its locks, and a copied pattern keeps them; changing a step's note or length does not touch them.</p>
+<p>What can be locked depends on the track. Tracks 1 to 4: the sound's seven settings and another sound, and from track 2 the mix (track 1 is the panel's part and has none; a drum sound has no ECHO). The kit: the chosen drum's seven settings, its PAN and its SPACE, so a step's kick and hat are locked apart. The tape: TONE, SPEED and REVERSE, and its mix. A track whose own sound is a kit or a tape can lock its mix only. A pattern holds 128 locks across its six tracks; the bottom line counts them, and LOCKS FULL says when there is no room for one more. Locks are saved with the project.</p>
+<p>The demo song uses them, so you can see and hear each kind: in its groove (pattern B) the rim click walks from left to right and the bar's last snares go into the room; in the break (pattern E) three notes of the figure are played by KOTO, the voice is thrown into the delay, and the snare roll sweeps across. Hold a step with a dot and press EDIT or ENV to see what is locked.</p>
+<p><strong>Recording.</strong> Tap <strong>REC</strong> and the keys are a keyboard again. What you play is written into the pattern on the nearest step, with its velocity and how long you held it, and stays as the pattern comes round; play again to add to it. If the sequencer is stopped, your first note starts it and becomes step 1. PLAY, or REC again, ends the recording. The arpeggiator's notes are recorded too. Hold REC for a second to clear the chosen track.</p>
+<p><strong>Mutes.</strong> Hold <strong>GLO</strong> and tap one of the first six white keys to mute or unmute tracks 1 to 4, the kit and the tape.</p>
+<p><strong>The tape track.</strong> A step's note chooses the slice: the first white key's F is the reel's first slice, and each key after it the next. With a TAPE sound that plays on (VOICES does), a long step runs through the following slices, so one step can say a whole sentence. The track's LEVEL and mix are the deck's. Notes on MIDI channel 5 play the same deck.</p>
+<p><strong>The lights.</strong> PLAY blinks with the beat, and is red while recording. In the sequencer's view the white keys show the track's steps, and a bright one moves along them as it plays.</p>
+<p><strong>The song.</strong> Press <strong>SEQ</strong> again in the sequencer's view for the song: sixteen slots, played in order. The white keys (or SELECT) choose a slot. Knob 1 gives it a PATTERN (A to F, or none), knob 2 its REPEATS (1 to 16), knob 3 turns the SONG on: ROUND plays the slots over and over, ONCE stops after the last, OFF loops one pattern as before. Knob 4 is the tempo. With the song on, PLAY starts at the chosen slot, and each pattern goes round as many times as its slot says before the next begins; empty slots are skipped. A time round is the pattern's longest track, in whole bars, so sixteen slots of four-bar patterns repeated sixteen times is over a thousand bars. The bottom line shows the song's length in bars. While the song plays, the white frame goes with the slot that is playing; choose a slot yourself and it stays there until you stop. SEQ once more goes back to the steps, which follow the song as it plays, and you can record and edit while it runs. Each project has its own song.</p>
+<p><strong>Projects.</strong> There are four. A project is its six patterns, its song, each track's sound, length, level and mix, the tempo and the swing. Hold <strong>HOME</strong> and tap one of the first four white keys to open project 1 to 4; the top of the screen shows which, before the pattern's letter (2A is project 2, pattern A). The sequencer must be stopped. BLOOM starts on the project that was open.</p>
+<p><strong>Saving.</strong> A project saves itself: three seconds after you stop, or after your last change while stopped, with no key held and once the sound has died away (a save stops the sound for a moment, so it waits for silence; a long gong can keep it waiting several seconds, and notes arriving over MIDI keep it waiting too). SAVE lights while there is something not yet saved, and saves at once when pressed (stop first: BLOOM does not save while it plays). Opening another project saves the one you leave. Changes to the sounds themselves are not saved by themselves: they wait for SAVE, as before.</p>
+<p><strong>The tempo</strong> is shared with the arpeggiator. When MIDI clock comes in, both follow it, and MIDI Start and Stop start and stop the sequencer.</p>
+<p>The delay, the room's size and the chorus are track 1's sound's. Tracks 2 to 4 send into the delay as much as their own sound's ECHO says, and into the room as much as its ROOM says. The kick ducks tracks 2 to 4 a little, as it does over MIDI.</p>
+<h2 id="the-sounds">The sounds</h2>
+<div class="table" tabindex="0" role="region" aria-label="Table: The sounds (Model, Sounds)"><table><thead><tr><th>Model</th><th>Sounds</th></tr></thead><tbody><tr><td>GONG</td><td>1 BOWED GONG, 2 SHIMMER, 3 DARK DRONE, 10 IRON WIND, 11 BLOOM GONG, 12 TAM-TAM, 13 SOFT GONG, 14 THAI GONG, 15 CHINA, 16 BELL PLATE, 17 ANVIL, 18 TEMPLE, 19 SPLASH, 45 CATHEDRAL, 48 STORM</td></tr><tr><td>BOWL</td><td>4 SING BOWL, 5 GLASS HARP, 6 GLASSCHOIR, 7 BOWED BAR, 8 PLATE BOW, 9 SLOW BOWLS, 33 STRUCKBOWL, 34 VIBES, 35 MARIMBA, 36 GLOCKEN, 37 CRYSTAL, 38 GAMELAN, 39 STEEL PAN, 40 MUSIC BOX, 41 FRACTURED, 42 FROZENLAKE, 44 DRIFT, 63 WARM KEYS</td></tr><tr><td>STRING</td><td>20 BEND STEEL, 21 SITAR, 22 TANPURA, 23 GONG HARP, 24 KOTO, 25 HARP, 26 PIANO WIRE, 27 KALIMBA, 28 RUBBERBASS, 29 BUZZ BASS, 30 WIRE CLAV, 31 SAROD, 32 TWELVE, 43 RAIN, 46 ECHO HARP, 47 GHOSTS, 51 PICK BASS, 52 UPRIGHT, 53 FRETLESS</td></tr><tr><td>DRUM</td><td>49 SUB BASS, 50 808 BASS, 55 KICK, 56 SNARE, 57 HAT, 58 TOM, 59 CLAP, 60 COWBELL, 61 ZAP, 62 NOISE HIT</td></tr><tr><td>KIT</td><td>54 KIT</td></tr><tr><td>TAPE</td><td>64 VOICES, 65 OLD FILM, 66 BACKWARDS, 67 SLOW TAPE</td></tr></tbody></table></div>
+<p>Slots 68 to 80 are free for your own.</p>
+<h2 id="midi">MIDI</h2>
+<p>BLOOM listens on USB and on the TRS MIDI input, and sends the keys you play to USB.</p>
+<h3 id="channels">Channels</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: Channels (Channel, Plays)"><table><thead><tr><th>Channel</th><th>Plays</th></tr></thead><tbody><tr><td>1</td><td>Track 1's sound. A program change chooses it. Its notes play the track chosen on the panel, as the keys do, and are recorded as the keys are</td></tr><tr><td>2, 3, 4</td><td>Tracks 2 to 4: three more sounds at once, each chosen by a program change on its channel</td></tr><tr><td>10</td><td>The kit</td></tr><tr><td>5</td><td>Tape deck 1: each note is a word of the reel (note 36 is the first)</td></tr><tr><td>6</td><td>Tape deck 2: one word, played at the key's pitch (note 60 is as recorded)</td></tr></tbody></table></div>
+<p>Eight resonator voices are shared between channels 1 to 4.</p>
+<h3 id="controllers-on-channel-1-the-effects">Controllers on channel 1: the effects</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: Controllers on channel 1: the effects (CC, What)"><table><thead><tr><th>CC</th><th>What</th></tr></thead><tbody><tr><td>20</td><td>Chorus</td></tr><tr><td>21</td><td>Echo amount</td></tr><tr><td>22</td><td>Echo time</td></tr><tr><td>23</td><td>Fracture</td></tr><tr><td>24</td><td>Regen</td></tr><tr><td>25</td><td>Room amount</td></tr><tr><td>26</td><td>Room size</td></tr><tr><td>29</td><td>Tape wow, over the whole output</td></tr><tr><td>66</td><td>Freeze the room (64 and above)</td></tr><tr><td>80</td><td>Arpeggiator mode: 0 off, 1 up, 2 down, 3 up and down, 4 random</td></tr><tr><td>81</td><td>Arpeggiator tempo: 40 plus the value, in beats a minute (40 to 167)</td></tr><tr><td>82</td><td>Arpeggiator step: 0 to 5 for 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32</td></tr><tr><td>83</td><td>Arpeggiator octaves: 1 to 3</td></tr><tr><td>84</td><td>Arpeggiator note length, 10 to 100 percent of a step (100: each note lasts until the next)</td></tr></tbody></table></div>
+<p>A program change on channel 1 sets these from the new sound, and the wow to none.</p>
+<h3 id="controllers-on-any-part-channels-1-to-4-and-10">Controllers on any part: channels 1 to 4 and 10</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: Controllers on any part: channels 1 to 4 and 10 (CC, What)"><table><thead><tr><th>CC</th><th>What</th></tr></thead><tbody><tr><td>7</td><td>Level</td></tr><tr><td>10</td><td>Pan</td></tr><tr><td>91</td><td>Room send</td></tr><tr><td>94</td><td>Echo send</td></tr><tr><td>74</td><td>Filter corner, low to high. At 127 with a low-pass, the filter is off</td></tr><tr><td>71</td><td>Filter resonance</td></tr><tr><td>75</td><td>Filter kind: below 43 low-pass, below 86 band-pass, above high-pass</td></tr><tr><td>76</td><td>Crusher</td></tr><tr><td>77</td><td>Drive: the part through an overdriven amplifier, before its filter. Gives a bass growl; about as loud at any setting</td></tr><tr><td>30</td><td>Clean: at 64 and above the part's dry sound goes past the tape wow (not channel 1)</td></tr><tr><td>64</td><td>Sustain pedal: notes let go under it ring on until it is lifted (not the kit)</td></tr><tr><td>85</td><td>Ducking: how far the part steps back each time the kit's kick plays, 0 to 127 (a pumping mix). A softer kick moves it less. Channels 2 to 4 start at 38, about 3 dB; channel 1 at 0</td></tr><tr><td>86</td><td>Ducking time, for every part: how fast they come back, 0 (fast) to 127 (slow); starts at 34</td></tr><tr><td>1</td><td>Bow pressure on every held note of the part (channel pressure and key pressure do the same)</td></tr><tr><td>121</td><td>Reset the filter, the crusher, the drive and clean; the bend to none, the pedal up, the ducking as it starts</td></tr></tbody></table></div>
+<p>Pitch bend is read on channels 1 to 4, and bends notes that are already sounding. Its range is two semitones up and down; RPN 0 (CC 101 = 0, CC 100 = 0, then CC 6 = semitones) sets it for a part, up to 24. A part playing a DRUM sound bends too (a gliding sub bass). The kit and the tape decks do not bend.</p>
+<h3 id="controllers-on-the-tape-decks-channels-5-and-6">Controllers on the tape decks: channels 5 and 6</h3>
+<div class="table" tabindex="0" role="region" aria-label="Table: Controllers on the tape decks: channels 5 and 6 (CC, What)"><table><thead><tr><th>CC</th><th>What</th></tr></thead><tbody><tr><td>16</td><td>Reel (a program change does the same)</td></tr><tr><td>17</td><td>Speed: 64 is as recorded, a semitone a step</td></tr><tr><td>18</td><td>Reverse</td></tr><tr><td>19</td><td>One word only</td></tr><tr><td>28</td><td>Which word (channel 6)</td></tr><tr><td>74</td><td>Tone</td></tr><tr><td>7</td><td>Level: 100 is as recorded</td></tr><tr><td>10</td><td>Pan</td></tr><tr><td>91</td><td>Room send</td></tr><tr><td>94</td><td>Echo send</td></tr><tr><td>30</td><td>Clean: past the tape wow</td></tr></tbody></table></div>
+<h3 id="not-there-yet">Not there yet</h3>
+<p>The delay's time does not follow MIDI clock (the sequencer and the arpeggiator's tempo do). BLOOM does not send clock. The sequencer's notes are not sent to MIDI out. The tape decks have no sustain pedal.</p>
+<h2 id="playing-a-whole-track">Playing a whole track</h2>
+<p>Because four sounds, the kit and two tape decks play at once, a sequencer can perform an arrangement on one FM-1: send each part on its own channel over USB.</p>
+<h2 id="updating-and-leaving">Updating and leaving</h2>
+<p>Install a newer BLOOM, another firmware or M-VAVE's own with the installer, as you installed this one. If the FM-1 will not start, hold OCT− while switching it on to reach the update mode.</p>
+</main>
+</div>
+</body>
+</html>
