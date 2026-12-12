@@ -82,3 +82,14 @@ run leave build/host/leave
 run follow build/host/follow
 run pagefollow build/host/pagefollow
 run demo build/host/demo
+# the reel bank over USB (app.h APP_FILES): the windows erased in the flash every test starts from; the platform's own
+# tool against the simulator; a script of the companion's frames (reels_check.py --frames), then its renders and dumps
+"$PY" tests/reels_check.py free build/host/used.flash
+sh tests/reels_serve.sh
+R=build/host/reels
+"$PY" tests/reels_check.py --frames tests/reels_load.txt $R/reels_load.txt $R
+build/host/bloom_host $R/reels_load.txt $R > $R/log.txt || true
+tail -1 $R/log.txt
+if grep -q FAIL $R/log.txt; then grep FAIL $R/log.txt; exit 1; fi
+"$PY" tests/reels_check.py free $R/before.flash
+"$PY" tests/reels_check.py check $R

@@ -11,6 +11,7 @@
 #include "dsp/res.h"
 #include "dsp/fx.h"
 #include "dsp/tape.h"
+#include "reelmap.h"
 
 #define NPATCH 80u
 static uint8_t bank[NPATCH][RES_PATCH];
@@ -48,6 +49,12 @@ static uint8_t prof_req, bench_req;   /* a measuring build's requests */
 static volatile uint32_t voices_now;
 static volatile uint8_t vis_pnote[RES_PARTS + 1u] = {62, 50, 57, 69, 60, 53};   /* each track's last note: its strip of sand's figure */
 static volatile uint8_t frozen;
+/* the person's reels coming over USB (the hooks at the end): while TAPE takes or drops a bank the render is silent (1);
+ * while a bank comes (2) it lets MIDI go by too, and the panel is left alone */
+static volatile uint8_t reel_hush;
+static uint8_t reel_load;
+static void reel_take(int on);
+static void reel_frame(uint32_t now);
 
 static void deck_from(uint32_t deck, const uint8_t *p, uint32_t vol)   /* a TAPE patch's values to a deck (vol: 100 as the patch has it) */
 {
@@ -965,6 +972,16 @@ static __attribute__((noinline)) uint32_t bench(uint32_t k)   /* ticks for 4096 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     float gain = (float)master_q12 * (8300000.0f / 4096.0f);
+    if (reel_hush) {                                     /* (TAPE's bank is the main loop's now: nothing of it read) */
+        uint32_t pkt, i;
+        int port;
+        while (reel_hush == 2u && plat_midi_in(&pkt, &port))
+            ;                                            /* (a moment's: MIDI waits; a load's: gone by) */
+        for (i = 0; i < 2u * n; i++)
+            lr[i] = 0;
+        voices_now = 0;
+        return;
+    }
 #ifdef BLOOM_PROF
     const uint32_t prof_t0 = plat_ticks24();
 #endif
@@ -1259,6 +1276,7 @@ void app_init(void)
     octave = 0;
     res_init(pool);
     tape_init();
+    reel_take(1);                            /* the person's reels, if a bank in the flash holds */
     fx_init(room, echo, cho);
     frozen = 0;
     if (plat_store_load(OBJ_BANK, bank[0], sizeof bank) != (int)sizeof bank)
@@ -2105,6 +2123,13 @@ static void input(void)
     int32_t e;
     touch_poll();
     keys = touch_keys();
+    if (reel_load) {                         /* reels coming: the keys, buttons and knobs do nothing, and are not kept */
+        for (k = 0; k < NE; k++)
+            (void)plat_enc((int)k);
+        ui.keys = keys;
+        ui.btn = btn;
+        return;
+    }
     if (keys == 0u && ui.keys == 0u)
         held_oct = cur_patch()[R_OCT];
     for (k = 0; k < NKEYS; k++) {            /* key 0 is F3 (MIDI 53) */
@@ -3289,9 +3314,17 @@ void app_frame(void)
         draws_sec = draws;
         draws = 0;
     }
-    if (ann_where())                         /* a screen reader has just started listening, or asks: the whole screen */
-        speak_screen(ANN_NOW, 0u);
+    if (ann_where()) {                       /* a screen reader has just started listening, or asks: the whole screen */
+        if (reel_load)
+            ann_say("LOADING REELS", 0, ANN_NOW);
+        else
+            speak_screen(ANN_NOW, 0u);
+    }
     ann_tick(now);
+    if (reel_load) {                         /* reels coming: their screen; none a while (cable out): no reels */
+        reel_frame(now);
+        return;
+    }
     if (intro_step(now))
         return;
     if (ui.msg_until && now >= ui.msg_until) {
@@ -3374,6 +3407,201 @@ void app_frame(void)
         draw_plate_strip(pl_strip);
         pl_strip = (pl_strip + 1u) % PL_STRIPS;
     }
+}
+
+/* ------------------------------------------------------- the reel bank over USB ---
+ * The person's own reels (docs/REELS-FORMAT.md) are one file, "reels", that a computer writes through the platform's
+ * companion service (base/docs/COMPANION.md, "Files of your own"): the Reels page, or any page or tool that speaks it,
+ * with any bytes at all. So nothing here trusts them: a bank counts once TAPE has checked every rule of the format in
+ * the flash (tape_bank_set), and one that fails is none, its header's sector erased, the commit refused.
+ * A load: begin drops the bank TAPE had, every voice off, and erases the sectors the new one will cover, the header's
+ * first (from there a power cut leaves no bank); the data is laid on the windows as it comes (reelmap.h), all but the
+ * header, which is kept here and written last, at the commit, once the rest is in the flash. While it lasts the render
+ * is silent, the panel and MIDI's notes do nothing, and the screen says LOADING REELS. Five seconds without a frame (a
+ * cable pulled, a page closed) and it ends as no reels. All of it in the main loop. */
+#define REEL_LAPSE_MS 5000u
+static uint8_t reel_n, reel_drawn, reel_head[REEL_HEAD];
+static uint32_t reel_len, reel_size, reel_got, reel_t, reel_draw_t;
+
+static const uint8_t *reel_at(uint32_t logical, uint32_t n)   /* (tape_at_fn) n bytes in place, inside one run */
+{
+    uint32_t off, left;
+    return n && !reel_flash(logical, &off, &left) && n <= left ? plat_data(off) : 0;
+}
+
+static uint32_t reel_rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static void reel_take(int on)                /* TAPE takes the bank in the flash (on: if it holds) or none; silent meanwhile */
+{
+    const uint8_t *h;
+    reel_hush = reel_load ? 2u : 1u;
+    reel_n = (uint8_t)tape_bank_set(on ? reel_at : 0, REEL_ROOM);
+    h = reel_n ? reel_at(0, REEL_HEAD) : 0;
+    reel_len = h ? reel_rd32(h + 8) : 0u;    /* (a bank of no reels is none) */
+    reel_hush = reel_load ? 2u : 0u;
+}
+
+static void reel_end(const char *a, const char *b)   /* no load now: the sound and the panel back, the screen drawn again */
+{
+    reel_load = 0;
+    reel_hush = 0;
+    ui.rows |= 0x80u;                        /* (the sequencer's view, or the plate: all of it) */
+    ui.was_seq = 1;
+    ui.redraw = 1;
+    app_say(a, b);
+}
+
+static void reel_stop(void)                  /* a load that made no bank: none, its header's sector erased */
+{
+    reel_take(0);
+    plat_data_erase(REEL_BASE);
+    reel_end("REELS LOAD", "STOPPED");
+}
+
+static void reel_frame(uint32_t now)         /* a load's frame: LOADING REELS and a bar of what came; or its lapse */
+{
+    if (now - reel_t >= REEL_LAPSE_MS) {
+        reel_stop();
+        return;
+    }
+    if (reel_drawn && now - reel_draw_t < 100u)
+        return;
+    if (!reel_drawn)
+        lcd_fill(0, 0, 240, 240, C_BLACK);
+    reel_drawn = 1;
+    reel_draw_t = now;
+    cv_begin(240, 48, C_BLACK);
+    cv_text((240 - text_w(&FONT_B, "LOADING REELS")) / 2, 4, &FONT_B, "LOADING REELS", C_WHITE);
+    cv_rect(20, 32, 200, 4, C_LINE);
+    cv_rect(20, 32, (int32_t)(reel_size ? reel_got * 200u / reel_size : 0u), 4, model_colour(RES_TAPE, 100));
+    cv_blit(0, 96);
+}
+
+int app_file(uint32_t i, plat_file_info_t *f)
+{
+    if (i)
+        return -1;
+    f->name = "reels";
+    f->kind = PLAT_FK_BANK;
+    f->flags = PLAT_FF_READ | PLAT_FF_WRITE | PLAT_FF_DELETE;
+    f->size = reel_len;                      /* (0: no bank, or one coming) */
+    f->room = REEL_ROOM;
+    return 0;
+}
+
+int app_file_busy(void) { return sq_on != 0u; }
+
+int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n)   /* the bank's bytes, by their logical place */
+{
+    uint32_t fl, left, k;
+    const uint8_t *p;
+    if (i || off > reel_len || n > reel_len - off)
+        return -1;
+    for (; n; dst += k, off += k, n -= k) {
+        if (reel_flash(off, &fl, &left) || !(p = plat_data(fl)))
+            return -1;
+        k = left < n ? left : n;
+        memcpy(dst, p, k);
+    }
+    return 0;
+}
+
+int app_file_begin(uint32_t i, uint32_t size)
+{
+    uint32_t x, fl, left, s, end, last = REEL_BASE, k;
+    if (i || size > REEL_ROOM)
+        return -1;
+    reel_load = 1;
+    reel_hush = 2;                           /* (from here the render touches nothing: the voices are the main loop's) */
+    res_all_off();
+    tape_all_off();
+    arp_n = 0;
+    arp_sound = 255u;
+    memset(room, 0, sizeof room);            /* (no tail picks up again when the load ends) */
+    memset(echo, 0, sizeof echo);
+    memset(cho, 0, sizeof cho);
+    for (k = 0; k < NKEYS; k++)              /* a key held: its note let go over USB too, the key left as it is */
+        if (ui.knote[k] != 255u) {
+            plat_midi_send(0x08u | 0x80u << 8 | (uint32_t)ui.knote[k] << 16, TO_USB);
+            ui.knote[k] = 255u;
+        }
+    reel_take(0);
+    reel_size = size;
+    reel_got = 0;
+    reel_t = plat_ms();
+    reel_drawn = 0;
+    memset(reel_head, 0xFF, sizeof reel_head);
+    app_say("LOADING", "REELS");
+    if (plat_data_erase(REEL_BASE)) {        /* the header's sector first: no bank from here until the commit */
+        reel_stop();
+        return -1;
+    }
+    for (x = 0; x < size; x += left) {       /* then every other sector the bank will cover, in its order */
+        if (reel_flash(x, &fl, &left))
+            break;
+        end = fl + (left < size - x ? left : size - x);
+        for (s = fl & ~0xFFFu; s < end; s += 0x1000u)
+            if (s != last) {
+                if (plat_data_erase(s)) {
+                    reel_stop();
+                    return -1;
+                }
+                last = s;
+            }
+    }
+    reel_t = plat_ms();                      /* (the lapse counts from the answer) */
+    return 0;
+}
+
+int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n)
+{
+    uint32_t fl, left, k;
+    if (i || !reel_load || off > reel_size || n > reel_size - off)
+        return -1;
+    reel_t = plat_ms();
+    for (; n && off < REEL_HEAD; off++, n--) /* the header: kept for the commit */
+        reel_head[off] = *src++;
+    for (; n; src += k, off += k, n -= k) {  /* the rest where it lies, a run at a time */
+        if (reel_flash(off, &fl, &left))
+            return -1;
+        k = left < n ? left : n;
+        if (plat_data_write(fl, src, k))
+            return -1;
+    }
+    reel_got = off;
+    return 0;
+}
+
+int app_file_commit(uint32_t i, uint32_t size, uint32_t crc)
+{
+    char t[4];
+    (void)crc;                               /* (the platform's check of what came; the bank's own is TAPE's, in the flash) */
+    if (i || !reel_load)
+        return -1;
+    if (size < REEL_HEAD || reel_rd32(reel_head + 8) != size || plat_data_write(REEL_BASE, reel_head, REEL_HEAD)) {
+        reel_stop();                         /* (a file that is not one whole bank: none) */
+        return -1;
+    }
+    reel_take(1);
+    if (!reel_n) {
+        reel_stop();
+        return -1;
+    }
+    int_text(reel_n, t);
+    reel_end("REELS LOADED", t);
+    return 0;
+}
+
+int app_file_delete(uint32_t i)
+{
+    int rc;
+    if (i)
+        return -1;
+    reel_load = 0;                           /* (a load under way ends with it) */
+    reel_take(0);
+    rc = plat_data_erase(REEL_BASE) ? -1 : 0;
+    reel_end("REELS", "CLEARED");
+    return rc;
 }
 
 #ifdef PLAT_HOST
@@ -3468,6 +3696,10 @@ int app_expect(const char *what, int *got)
         *got = (sq_pdirty || sq_sdirty) ? 1 : 0;
     else if (!strcmp(what, "tick"))
         *got = (int)sq_tick;
+    else if (!strcmp(what, "reels"))         /* the reels of the person's bank TAPE took (0: none) */
+        *got = reel_n;
+    else if (!strcmp(what, "loading"))       /* 1: a bank coming over USB */
+        *got = reel_load;
     else
         return 0;
     return 1;

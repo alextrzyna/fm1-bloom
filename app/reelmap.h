@@ -8,6 +8,8 @@
 #ifndef REEL_W3
 #define REEL_W3 0                  /* 1 once a dump of a used device shows 0xDE000..0xDFFFF free */
 #endif
+#define REEL_BASE 0x97000u         /* W1's first byte: the header's (its sector erased is no bank) */
+#define REEL_HEAD 720u             /* the header's bytes, the bank's first: written last */
 #define REEL_W1_N 45056u           /* 0x97000..0xA1FFF */
 #define REEL_W3_N (REEL_W3 ? 8192u : 0u)
 #define REEL_SECTOR 4088u          /* what a W2 or W0 sector holds of ours: 4096 less the eight bytes */
@@ -33,7 +35,7 @@ static inline int reel_flash(uint32_t logical, uint32_t *off, uint32_t *left)
 {
     uint32_t x = logical;
     if (x < REEL_W1_N) {
-        *off = 0x97000u + x;
+        *off = REEL_BASE + x;
         *left = REEL_W1_N - x;
         return 0;
     }

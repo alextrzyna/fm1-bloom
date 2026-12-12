@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""The reel bank over USB (app.h APP_FILES, the platform's companion files: base/docs/COMPANION.md), from the computer's
+side. One file, "reels", index 0.
+  reels_check.py banks DIR                  the banks the tests send: reels2.bank (film 0 itself, film 1 slower and
+                                            coarser), broken.bank (reels2 breaking the "step" rule), junk.bin
+  reels_check.py --frames IN.txt OUT.txt DIR   a simulator script with its "@" lines made into the companion's frames
+                                            and the answers they must get (expect_sysex):
+      @ls SIZE                 the file listed: kind bank, read write delete, SIZE bytes, REEL_ROOM of room
+      @put FILE [cut N] [busy] [refused]   begin, the data in 512-byte frames, commit; cut N: no more after the Nth
+                               data frame; busy: the begin refused as busy; refused: the commit refused (the flash's 6)
+      @resume FILE N           a begin of the write cut after N frames, after the load lapsed: the platform resumes it
+                               (it answers where it stopped), the app has dropped it (the next frame refused: 6)
+      @delete                  the file deleted
+  reels_check.py free FLASH...              the windows (docs/REELS-FORMAT.md, W3 too) erased in these 1 MiB images
+  reels_check.py check DIR                  after tests/reels_load.txt: REEL 6 sounds as film 0, a deleted bank's step is
+                                            silent, project 1 and the sound bank are byte for byte as before
+  reels_check.py serve DIR                  through base/tools/fm1_companion.py's client against bloom_host --serve: ls,
+                                            put, ls, get (the same bytes), rm, ls"""
+import os, re, struct, sys, wave, zlib
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "tools"))
+sys.path.insert(0, os.path.join(HERE, "..", "base", "tools"))
+import reelbank
+import fm1_companion as fc
+
+FILES, NAME, KIND_BANK, FLAGS = 0x61, b"reels", 4, 1 | 2 | 4
+ROOM = reelbank.BANK_ROOM()
+CHUNK = 512
+WINDOWS = [(0x97000, 0xA2000), (0xDE000, 0xE0000), (0xE5000, 0xFC000), (0x93000, 0x97000)]   # W1, W3, W2, W0
+bad = 0
+
+def check(good, what):
+    global bad
+    print(("ok   " if good else "FAIL ") + what)
+    bad += not good
+
+def frame(body):
+    return fc.INST.frame(FILES, bytes(body)).hex().upper()
+
+def op(o, *rest):
+    return struct.pack("<BH", o, 0) + b"".join(rest)
+
+def answer(o, st, *rest):                     # op, status, u16 index, the rest
+    return struct.pack("<BBH", o, st, 0) + b"".join(rest)
+
+def banks(d):
+    os.makedirs(d, exist_ok=True)
+    two = reelbank.build([reelbank.film(0), reelbank.film_reel(1, 3, 4)])
+    open(os.path.join(d, "reels2.bank"), "wb").write(two)
+    open(os.path.join(d, "broken.bank"), "wb").write(reelbank.break_rule(two, "step"))
+    open(os.path.join(d, "junk.bin"), "wb").write(bytes((i * 37 + 11) & 255 for i in range(3000)))
+
+def frames(src, dst, d):
+    out = []
+    def req(body, ans):
+        out.append("sysex " + frame(body))
+        out.append("wait 2")
+        out.append("expect_sysex " + frame(ans))
+    for line in open(src):
+        w = line.split()
+        if not w or not w[0].startswith("@"):
+            out.append(line.rstrip("\n"))
+            continue
+        out.append("# " + line.strip())
+        if w[0] == "@ls":
+            req(op(fc.OP_LIST), answer(fc.OP_LIST, 0, struct.pack("<HBBII", 1, KIND_BANK, FLAGS, int(w[1]), ROOM), NAME + b"\0"))
+        elif w[0] == "@resume":
+            data = open(os.path.join(d, w[1]), "rb").read()
+            at = int(w[2]) * CHUNK
+            req(op(fc.OP_BEGIN, struct.pack("<II", len(data), zlib.crc32(data))), answer(fc.OP_BEGIN, 0, struct.pack("<I", at)))
+            req(op(fc.OP_DATA, struct.pack("<I", at), data[at:at + CHUNK]), answer(fc.OP_DATA, 6, struct.pack("<I", 0)))
+            out.append("sysex_out")
+        elif w[0] == "@delete":
+            req(op(fc.OP_DELETE), answer(fc.OP_DELETE, 0))
+        elif w[0] == "@put":
+            data = open(os.path.join(d, w[1]), "rb").read()
+            crc = zlib.crc32(data)
+            cut = int(w[w.index("cut") + 1]) if "cut" in w else None
+            if "busy" in w:
+                req(op(fc.OP_BEGIN, struct.pack("<II", len(data), crc)), answer(fc.OP_BEGIN, 1))
+                continue
+            req(op(fc.OP_BEGIN, struct.pack("<II", len(data), crc)), answer(fc.OP_BEGIN, 0, struct.pack("<I", 0)))
+            for k, at in enumerate(range(0, len(data), CHUNK)):
+                if cut is not None and k == cut:
+                    break
+                nxt = min(at + CHUNK, len(data))
+                req(op(fc.OP_DATA, struct.pack("<I", at), data[at:nxt]), answer(fc.OP_DATA, 0, struct.pack("<I", nxt)))
+            else:
+                req(op(fc.OP_COMMIT), answer(fc.OP_COMMIT, 6 if "refused" in w else 0, struct.pack("<II", len(data), crc)))
+            out.append("sysex_out")                # (forgotten: the same answers again next time are new)
+        else:
+            raise SystemExit("%s: %s: not a reels line" % (src, line.strip()))
+    open(dst, "w").write("\n".join(out) + "\n")
+
+def free(paths):
+    for p in paths:
+        img = open(p, "rb").read()
+        for lo, hi in WINDOWS:
+            used = sum(b != 0xFF for b in img[lo:hi])
+            check(used == 0, "%s: 0x%05X..0x%05X erased (%d bytes not)" % (os.path.basename(p), lo, hi - 1, used))
+
+def load(path):
+    w = wave.open(path)
+    ch = w.getnchannels()
+    v = struct.unpack("<%dh" % (w.getnframes() * ch), w.readframes(w.getnframes()))
+    return v
+
+def store_pairs():                            # APP_STORE_MAP from app.h: each object's A / B pair
+    text = open(os.path.join(HERE, "app.h")).read()
+    m = re.search(r"#define APP_STORE_MAP \{(.*?)\}", text, re.S)
+    return [int(x, 16) for x in re.findall(r"0x([0-9A-Fa-f]+)u", m.group(1))]
+
+def after(d):
+    a, b = load(os.path.join(d, "film0.wav")), load(os.path.join(d, "reel6.wav"))
+    pk = max(abs(x) for x in a) / 32768
+    diff = max(abs(x - y) for x, y in zip(a, b)) / 32768 if len(a) == len(b) else 1.0
+    check(pk > 0.02 and len(a) == len(b) and diff == 0, "REEL 6 (slot 0: film 0 itself) sounds as film 0, sample for "
+          "sample (peak %.3f, the most they differ %.6f)" % (pk, diff))
+    s = load(os.path.join(d, "reel_step.wav"))
+    pk_s = max(abs(x) for x in s) / 32768
+    check(pk_s > 0.02, "project 2's tape step on REEL 6 sounds while the bank is there (peak %.3f)" % pk_s)
+    g = load(os.path.join(d, "deleted.wav"))
+    pk_g = max(abs(x) for x in g) / 32768
+    check(pk_g < 1e-4, "the same step, the bank deleted: silent (peak %.6f, under -80 dB)" % pk_g)
+    x, y = open(os.path.join(d, "before.flash"), "rb").read(), open(os.path.join(d, "after.flash"), "rb").read()
+    pairs = store_pairs()
+    keep = {0: "the sound bank", 2: "project 1's settings", 3: "its pattern A", 4: "B", 5: "C", 6: "D", 22: "E", 23: "F"}
+    same = [w for i, w in keep.items() if x[pairs[i]:pairs[i] + 0x2000] == y[pairs[i]:pairs[i] + 0x2000]]
+    check(len(same) == len(keep), "after every load, cut, refusal and delete, byte for byte as before: " + ", ".join(same))
+    check(any(b != 0xFF for b in x[pairs[3]:pairs[3] + 0x2000]) and any(b != 0xFF for b in x[pairs[0]:pairs[0] + 0x2000]),
+          "(project 1's pattern A and the sound bank were saved before: there was something to keep)")
+
+def serve(d):
+    sim = "build/host/bloom_host --serve " + d
+    c = fc.Client(fc.ServeLink(sim))
+    data = open(os.path.join(d, "reels2.bank"), "rb").read()
+    def ls():
+        return [f for f in c.files() if f["name"] == "reels"]
+    f = ls()
+    check(len(f) == 1 and f[0]["index"] == 0 and f[0]["kind"] == "bank" and f[0]["flags"] == FLAGS and f[0]["size"] == 0
+          and f[0]["room"] == ROOM, "ls: reels, a bank, read write delete, size 0, room %d (%s)" % (ROOM, f))
+    c.write(0, data)
+    f = ls()
+    check(f and f[0]["size"] == len(data), "put a two-reel bank: ls says %s bytes (%d sent)" % (f and f[0]["size"], len(data)))
+    got = c.read(0)
+    check(got == data, "get: the same %d bytes back" % len(got))
+    c.delete(0)
+    f = ls()
+    check(f and f[0]["size"] == 0, "rm: size 0 again")
+    c.link.p.stdin.write("quit\n")
+    c.link.p.stdin.close()
+    c.link.p.wait()
+
+def main(a):
+    if a[0] == "banks":
+        banks(a[1])
+    elif a[0] == "--frames":
+        frames(a[1], a[2], a[3])
+    elif a[0] == "free":
+        free(a[1:])
+    elif a[0] == "check":
+        after(a[1])
+    elif a[0] == "serve":
+        serve(a[1])
+    else:
+        sys.exit(__doc__)
+    sys.exit(1 if bad else 0)
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
