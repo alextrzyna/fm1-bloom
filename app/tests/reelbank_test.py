@@ -78,16 +78,43 @@ for w3 in (False, True):
 
 # a bank breaks one rule at a time (and has a right CRC but for "crc")
 bank = build(reels)
-assert sorted(reelbank.RULES) == sorted(["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts",
-                                         "table", "block", "straddle", "shift"])
-for rule in reelbank.RULES:
+ALL = ["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts", "table", "block", "straddle", "shift",
+       "slots", "name", "start0", "tablerun", "low", "step"]
+assert sorted(reelbank.RULES) == sorted(ALL)
+WORD = {"magic": "magic", "version": "version", "crc": "crc", "length": "length", "rate": "rate", "slices0": "slices",
+        "slices17": "slices", "starts": "starts", "table": "table outside", "block": "outside [", "straddle": "straddle",
+        "shift": "shift", "slots": "slots", "name": "name", "start0": "starts", "tablerun": "table across",
+        "low": "outside [", "step": "step"}
+
+def sealed(b):                       # a bank with its length and CRC made right for the bytes it has
+    b = bytearray(b)
+    b[8:12] = struct.pack("<I", len(b)); b[12:16] = struct.pack("<I", zlib.crc32(bytes(b[16:])))
+    return bytes(b)
+
+for rule in ALL:
     bad = break_rule(bank, rule)
     assert bad != bank
-    must_raise(lambda: check(bad), {"magic": "magic", "version": "version", "crc": "crc", "length": "length",
-        "rate": "rate", "slices0": "slices", "slices17": "slices", "starts": "starts", "table": "table",
-        "block": "outside", "straddle": "straddle", "shift": "shift"}[rule])
-    if rule not in ("crc", "length"):
-        assert struct.unpack("<I", bad[12:16])[0] == zlib.crc32(bad[16:struct.unpack("<I", bad[8:12])[0]])
+    must_raise(lambda: check(bad), WORD[rule])
+    if rule != "crc":
+        assert struct.unpack("<I", bad[12:16])[0] == zlib.crc32(bad[16:struct.unpack("<I", bad[8:12])[0]]), rule
+
+# more ways to be no bank, each with a right CRC
+def poke(off, data, cut=None):
+    b = bytearray(bank); b[off:off + len(data)] = data
+    return sealed(b[:cut] if cut else b)
+S0 = 16 + 0 * 88                                           # slot 0: film 0
+n0, table0 = struct.unpack("<II", bank[S0 + 12:S0 + 20])
+b2 = bytearray(bank); b2[S0 + 11] = 2; b2[S0 + 24:S0 + 28] = struct.pack("<I", n0)
+must_raise(lambda: check(sealed(b2)), "starts")                       # a start at the samples' end
+for ch in (b"a", b"-", b"\xff"):
+    must_raise(lambda: check(poke(S0 + 3, ch)), "name")
+check(poke(S0, b"A1 "))                                     # (capitals, digits and spaces are names)
+length = len(bank)
+must_raise(lambda: check(poke(S0 + 16, struct.pack("<I", length - 2))), "table past the length")
+last = max(struct.unpack("<I", bank[table0 + 4 * j:table0 + 4 * j + 4])[0] for j in range((n0 + 255) // 256))
+must_raise(lambda: check(sealed(bank[:last + 3])), "past the length")   # a block cut short
+b3 = bytearray(build([None, film0])); b3[16 + 3] = 0xff    # (an empty slot's name is not read)
+assert check(sealed(b3))[0] is None
 check(bank)
 
 # too much: 20 s of film at rate 1 and 8 bits does not fit

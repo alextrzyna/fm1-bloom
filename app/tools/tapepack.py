@@ -90,7 +90,7 @@ def pack(data):
     return bytes(out), at
 
 def decode_block(buf, at):
-    """-> (the block's 256 mu-law bytes, where its bytes end); ValueError if the shift is over 4 or buf ends first"""
+    """-> (the block's 256 mu-law bytes, where its bytes end); ValueError if the shift is over 4, a step falls outside 0..(255 >> shift), or buf ends first"""
     s, p, k = buf[at] >> 5, (buf[at] >> 3) & 3, buf[at] & 7
     if s > 4:
         raise ValueError("shift %d" % s)
@@ -109,7 +109,10 @@ def decode_block(buf, at):
             q += 1
         z = take(9) if q == 24 else (q << k) | take(k)
         r = z >> 1 if not z & 1 else -((z + 1) >> 1)
-        st = stood((ord_of(guess(p, x1, x2)) >> s) + r, s)
+        v = (ord_of(guess(p, x1, x2)) >> s) + r
+        if not 0 <= v <= 255 >> s:
+            raise ValueError("step %d out of range" % v)
+        st = stood(v, s)
         res.append(byte_of(st)); x2, x1 = x1, lin_of(st)
     return bytes(res), (bp + 7) >> 3
 

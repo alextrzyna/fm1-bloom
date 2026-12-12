@@ -81,8 +81,9 @@ same way (`>> s`) before the residual is added. Shift 0 is today's block exactly
 films' bytes. A reel's last block is padded to 256 samples by repeating its last step.
 
 The packer is the one in `tapepack.pack_block`: the predictor is tried from 0 to 3, then k from 0 to 7, and the
-first of the smallest (fewest bits) wins, so every writer makes the same bytes. A block whose steps decode out of
-0..(255 >> s) cannot come from a writer; what a reader does with one is not defined.
+first of the smallest (fewest bits) wins, so every writer makes the same bytes. The shift is per block: a reel's blocks may differ, though `reelbank.py` writes one shift a reel. Each block is
+followed by four reserved bytes, zero, which belong to it: the next item starts after them, and `length` includes
+the last block's four.
 
 ## Layout
 
@@ -93,13 +94,16 @@ the last item ends. If that is past `BANK_ROOM`, `build` raises "too big by N by
 
 ## Sound, and what is no bank
 
-A bank whose magic, version, slots, length (at least 720, at most `BANK_ROOM`) or CRC fails is no bank. A slot
-whose rate is over 3, slices 0 or over 16, starts not rising or not beginning at 0 or at or past the samples,
-table or any block outside `[720, length)`, table (all of it) or block + 4 across a run's end, or a block whose
-shift is over 4, makes the whole bank no bank. `reelbank.check` raises `ValueError` naming the rule; the device
+A bank whose magic, version, slots (8), length (at least 720, at most `BANK_ROOM`) or CRC fails is no bank. So is a
+bank with a slot (one whose rate is not 0) that has any of: a rate over 3; a name byte that is not a capital A-Z, a
+digit 0-9 or a space (an empty slot's name is not read); slices 0 or over 16; starts not rising, the first not 0, or
+one at or past the samples; a table or a block whose first byte is outside `[720, length)`; any byte of a table, or of
+a block together with the four bytes after it, at or past `length`; a table, or a block with its four bytes, across
+a run's end; a block whose shift is over 4; or a block that decodes to a step outside `0..(255 >> shift)`.
+`reelbank.check` raises `ValueError` naming the rule; the device
 checks the same before it uses a bank, whoever wrote it. `reelbank.py break IN.bank OUT.bank RULE` makes a bank
 that breaks one rule and has a right CRC (RULE: magic, version, crc, length, rate, slices0, slices17, starts,
-table, block, straddle, shift; `crc` has a wrong CRC and nothing else wrong, `length` is padded to a length one
+table, block, straddle, shift, slots, name, start0, tablerun, low, step; `crc` has a wrong CRC and nothing else wrong, `length` is padded to a length one
 over the room), for the checkers' tests.
 
 ## Flash

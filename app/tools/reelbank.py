@@ -19,7 +19,8 @@ HEAD, SLOTS, SLOT = 16, 8, 88
 FIRST = HEAD + SLOTS * SLOT          # 720: the first byte after the header
 MAGIC, VERSION = b"BLRB", 1
 HOLE = (0xF00, 0xF08)                # bytes of every sector of W2 and W0 that are not ours
-RULES = ["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts", "table", "block", "straddle", "shift"]
+RULES = ["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts", "table", "block", "straddle", "shift",
+         "slots", "name", "start0", "tablerun", "low", "step"]
 
 @dataclass
 class Reel:
@@ -134,7 +135,7 @@ def check(bank, w3=False):
     length, crc = struct.unpack("<II", bank[8:16])
     if not FIRST <= length <= room: raise ValueError("length %d (room %d)" % (length, room))
     if len(bank) < length or zlib.crc32(bytes(bank[16:length])) != crc: raise ValueError("crc")
-    out = []
+    body, out = bytes(bank[:length]), []
     for i in range(SLOTS):
         s = bank[HEAD + i * SLOT:HEAD + (i + 1) * SLOT]
         rate, ns = s[10], s[11]
@@ -142,25 +143,28 @@ def check(bank, w3=False):
             out.append(None); continue
         n, table, *st = struct.unpack("<II16I", s[12:84])
         if rate > 3: raise ValueError("slot %d: rate %d" % (i, rate))
+        if any(c not in b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 " for c in s[0:10]): raise ValueError("slot %d: name" % i)
         if not 1 <= ns <= 16: raise ValueError("slot %d: slices %d" % (i, ns))
         st = st[:ns]
         if n < 1 or st[0] != 0 or any(b <= a for a, b in zip(st, st[1:])) or st[-1] >= n:
             raise ValueError("slot %d: starts" % i)
         nb = (n + 255) // 256
-        if not FIRST <= table or table + 4 * nb > length or run_of(table) != run_of(table + 4 * nb - 1):
-            raise ValueError("slot %d: table" % i)
+        if not FIRST <= table < length: raise ValueError("slot %d: table outside [%d, length)" % (i, FIRST))
+        if table + 4 * nb > length: raise ValueError("slot %d: table past the length" % i)
+        if run_of(table) != run_of(table + 4 * nb - 1): raise ValueError("slot %d: table across a run's end" % i)
         mu, shift = bytearray(), None
         for j in range(nb):
-            at = struct.unpack("<I", bank[table + 4 * j:table + 4 * j + 4])[0]
-            if not FIRST <= at < length: raise ValueError("slot %d block %d: outside the bank" % (i, j))
-            if bank[at] >> 5 > 4: raise ValueError("slot %d block %d: shift %d" % (i, j, bank[at] >> 5))
+            at = struct.unpack("<I", body[table + 4 * j:table + 4 * j + 4])[0]
+            if not FIRST <= at < length: raise ValueError("slot %d block %d: outside [%d, length)" % (i, j, FIRST))
+            if body[at] >> 5 > 4: raise ValueError("slot %d block %d: shift %d" % (i, j, body[at] >> 5))
             try:
-                x, end = tapepack.decode_block(bank[:length], at)
-            except ValueError:
-                raise ValueError("slot %d block %d: outside the bank" % (i, j))
-            if end + 4 > length or run_of(at) != run_of(end + 3):
-                raise ValueError("slot %d block %d: straddles the end of a run" % (i, j))
-            mu += x; shift = bank[at] >> 5 if shift is None else shift
+                x, end = tapepack.decode_block(body, at)
+            except ValueError as e:
+                if "step" in str(e): raise ValueError("slot %d block %d: %s" % (i, j, e))
+                raise ValueError("slot %d block %d: past the length" % (i, j))
+            if end + 4 > length: raise ValueError("slot %d block %d: past the length" % (i, j))
+            if run_of(at) != run_of(end + 3): raise ValueError("slot %d block %d: straddles the end of a run" % (i, j))
+            mu += x; shift = body[at] >> 5 if shift is None else shift
         out.append(Reel(s[0:10].decode().rstrip(), bytes(mu[:n]), rate, shift, st))
     return out
 
@@ -230,6 +234,17 @@ def _break(bank, rule, w3=False):
         b += bytes(BANK_ROOM(w3) + 1 - len(b))
         b[12:16] = struct.pack("<I", zlib.crc32(bytes(b[16:])))
         return bytes(b)
+    elif rule == "slots": b[5] = 9
+    elif rule == "name": b[slot(i0)] = 0xE9                          # (not an ASCII byte at all)
+    elif rule == "start0": b[slot(i0) + 11] = 2; b[slot(i0) + 20:slot(i0) + 28] = struct.pack("<II", 1, 2)
+    elif rule == "tablerun":         # the table starts 4 bytes before the end of the first run
+        end = RUNS(w3)[0][1]
+        b[slot(i0) + 16:slot(i0) + 20] = struct.pack("<I", end - 4)
+        b += bytes(max(0, end - 4 + 4 * ((struct.unpack("<I", b[slot(i0) + 12:slot(i0) + 16])[0] + 255) // 256) - len(b)))
+    elif rule == "low": b[table:table + 4] = struct.pack("<I", FIRST - 4)
+    elif rule == "step":             # shift 0, predictor 3, k 0, the escape with z 511: step -128
+        a = struct.unpack("<I", b[table:table + 4])[0]
+        b[a:a + 6] = bytes([0x18, 255, 255, 255, 255, 0x80])
     elif rule == "rate": b[slot(i0) + 10] = 4
     elif rule == "slices0": b[slot(i0) + 11] = 0
     elif rule == "slices17": b[slot(i0) + 11] = 17
