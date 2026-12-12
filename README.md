@@ -136,6 +136,21 @@ an FM-1:
     python3 app/tools/demo.py --script /tmp/demo.txt
     app/build/host/bloom_host /tmp/demo.txt /tmp/out      # /tmp/out/demo.wav
 
+The site (the installer, the emulator, the manual and the Reels page) is built by BLOOM's own script, not the
+platform's `base/tools/publish_site.sh`, which leaves the Reels page out:
+
+    sh app/tools/make_site.sh PKG VERSION OUT_DIR          # the site in OUT_DIR, with reels/ (PKG: a release package)
+    sh app/tools/publish_site.sh VERSION [PACKAGE]         # builds it and pushes it to gh-pages
+
+Outside `run_tests.sh`, each with its use in its own header:
+
+    sh app/tests/same_renders.sh main                      # every render of the suite the same as main's
+    sh app/tests/reels_page.sh PLAYWRIGHT_DIR SHOTS_DIR    # the Reels page in a browser (Playwright; Web MIDI faked)
+    sh app/tools/build_reels.sh                            # the Reels page's preview, web/reels/tape.wasm (Emscripten)
+    cc -O2 -ffp-contract=off -Ibase/include -Iapp/dsp app/tests/tape_bench.c app/dsp/tape.c -lm -o app/build/host/tape_bench
+                                                           # what TAPE's render costs on this computer (a time)
+    node PLAYWRIGHT_DIR/words_trial.mjs DIR SAMPLES_DIR    # the cut-by-words trial (copied there first; see its header)
+
 | Where | What |
 |---|---|
 | `app/app.c` | The instrument: keys, knobs, screen, MIDI |
