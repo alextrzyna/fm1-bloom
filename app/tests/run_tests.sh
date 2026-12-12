@@ -49,6 +49,8 @@ gunzip -c tests/saved-by-0.4.1.flash.gz > build/host/migrate/saved-by-0.4.1.flas
 run migrate build/host/migrate
 run tape build/host/tape
 python3 tests/tape_check.py build/host/tape
+run reels_places build/host/places
+python3 tests/tape_check.py build/host/places places
 run mix build/host/mix
 run mix_pan build/host/mix
 python3 tests/mix_check.py build/host/mix

@@ -3395,6 +3395,10 @@ int app_expect(const char *what, int *got)
         *got = arp_mode;
     else if (!strcmp(what, "taperev"))       /* the tape track's deck plays backwards */
         *got = tape_get(0u, TP_REVERSE) >= 64u;
+    else if (!strcmp(what, "reel"))          /* the tape track's reel: a place, 0..13 (six films, eight slots) */
+        *got = (int)tape_get(0u, TP_REEL);
+    else if (!strcmp(what, "reelslices"))    /* the slices that reel has: none in an empty slot */
+        *got = (int)tape_slices(tape_get(0u, TP_REEL));
     else if (!strcmp(what, "lockpg"))        /* the held step's knobs: 0 its own, 1 2 the sound's locks, 3 the mix's */
         *got = ui.lockpg;
     else if (!strcmp(what, "locks"))         /* the pattern's locks */
