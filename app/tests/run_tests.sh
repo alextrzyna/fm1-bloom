@@ -47,6 +47,7 @@ run locks_tape_a build/host/locks
 run locks_tape_b build/host/locks
 run locks_swap_a build/host/locks
 run locks_swap_b build/host/locks
+run project_clear build/host/locks
 run locks_demo build/host/locks
 run locks_kitspace build/host/locks
 run locks_view build/host/locks

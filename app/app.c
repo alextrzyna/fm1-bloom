@@ -1096,9 +1096,30 @@ static uint32_t first_tape(void)             /* the first TAPE patch in the bank
     return 0u;
 }
 
-static void sq_read(uint32_t p)              /* project p from the flash: its patterns and settings, or empty ones */
+static void sq_empty(void)                   /* an empty project's settings: no song, no locks, the first sounds */
 {
     static const uint8_t PATCH0[SQ_TRACKS] = {0, 48, 62, 26, 0, 0};   /* (2: SUB BASS, 3: WARM KEYS, 4: KALIMBA; the tape: the first TAPE) */
+    uint32_t i, t;
+    for (i = 0; i <= SQ_SONG; i++)
+        sq.song[i] = 0;                      /* (song_mode is the byte after the slots) */
+    for (i = 0; i < sizeof sq.locks; i++)
+        ((uint8_t *)sq.locks)[i] = 0;
+    sq.ver = 2;
+    sq.bpm = 120;
+    sq.swing = 50;
+    for (t = 0; t < SQ_TRACKS; t++) {
+        sq.patch[t] = t == SQ_TAPE ? (uint8_t)first_tape() : PATCH0[t];
+        sq.level[t] = 100;
+        sq.mix[MX_PAN][t] = 64;
+        sq.mix[MX_WIDTH][t] = 0;
+        sq.mix[MX_SPACE][t] = sq.mix[MX_ECHO][t] = MX_SOUND;
+        for (i = 0; i < SQ_PATS; i++)
+            sq.len[i][t] = 16;
+    }
+}
+
+static void sq_read(uint32_t p)              /* project p from the flash: its patterns and settings, or empty ones */
+{
     /* what 0.3 to 0.4.1 saved (version 1): five tracks, four patterns; the first sequencer build's had no song (33 bytes) */
     struct { uint8_t ver, bpm, swing, patch[5], level[5], len[4][5], song[SQ_SONG], song_mode; } old;
     const uint32_t OLD_PAT = 5u * SQ_STEPS * sizeof(sq_step_t);
@@ -1141,21 +1162,7 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
         for (t = got == sizeof sq_pat[i] ? got : got == OLD_PAT ? OLD_PAT : 0u; t < sizeof sq_pat[i]; t++)
             raw[i * sizeof sq_pat[i] + t] = 0;
     }
-    for (i = 0; i <= SQ_SONG; i++)
-        sq.song[i] = 0;                      /* (song_mode is the byte after the slots) */
-    for (i = 0; i < sizeof sq.locks; i++)
-        ((uint8_t *)sq.locks)[i] = 0;
-    sq.bpm = 120;
-    sq.swing = 50;
-    for (t = 0; t < SQ_TRACKS; t++) {
-        sq.patch[t] = t == SQ_TAPE ? (uint8_t)first_tape() : PATCH0[t];
-        sq.level[t] = 100;
-        sq.mix[MX_PAN][t] = 64;
-        sq.mix[MX_WIDTH][t] = 0;
-        sq.mix[MX_SPACE][t] = sq.mix[MX_ECHO][t] = MX_SOUND;
-        for (i = 0; i < SQ_PATS; i++)
-            sq.len[i][t] = 16;
-    }
+    sq_empty();
     t = (uint32_t)plat_store_load(proj_obj(p, 0u), &old, sizeof old);
     if ((t == sizeof old || t == 33u) && old.ver == 1u) {   /* the older settings, taken across */
         sq.bpm = old.bpm;
@@ -1403,6 +1410,36 @@ static void project_open(uint32_t p)         /* another of the four projects: th
     ui.rows = 0x3Fu;
     ui.redraw = 1;
     app_say("PROJECT", n);
+}
+
+static void project_clear(void)              /* HOME and REC held: the open project emptied, and saved so */
+{
+    uint32_t i;
+    uint8_t *raw = (uint8_t *)sq_pat;
+    const uint32_t p = sq_proj;
+    char n[12] = "PROJECT ";
+    if (p == SQ_DEMO) {                      /* (the demo is the firmware's: open it again and it is whole) */
+        app_say("THE DEMO", "STAYS");
+        return;
+    }
+    if (sq_on) {                             /* (the audio interrupt reads the steps; the flash is not written while it plays) */
+        app_say("STOP", "TO CLEAR");
+        return;
+    }
+    sq_rec = 0;
+    for (i = 0; i < sizeof sq_pat; i++)
+        raw[i] = 0;
+    sq_empty();
+    arp_bpm = sq.bpm;                        /* (sq_write takes the tempo from it) */
+    sq_pdirty = (1u << SQ_PATS) - 1u;
+    sq_sdirty = 1;
+    project_open(p);                         /* written, read back, its sounds and levels to the parts */
+    if (sq_pdirty || sq_sdirty)              /* (the save failed, and it said so) */
+        return;
+    n[8] = (char)('1' + p);
+    n[9] = 0;
+    ui.rows = 0x3Fu;
+    app_say(n, "CLEARED");
 }
 
 /* ---- for a screen reader: the screen in words, and the value a knob has just changed ---- */
@@ -2073,7 +2110,13 @@ static void input(void)
             }
         }
     }
-    if ((btn & ui.btn) >> B_REC & 1u && !ui.rec_done && now - ui.rec_t0 >= 1000u) {   /* REC held: the track's steps cleared */
+    if ((btn & ui.btn) >> B_REC & 1u && btn >> B_HOME & 1u) {   /* HOME and REC held, two seconds: the project cleared */
+        ui.home_used = 1;
+        if (!ui.rec_done && now - ui.rec_t0 >= 2000u) {
+            ui.rec_done = 1;
+            project_clear();
+        }
+    } else if ((btn & ui.btn) >> B_REC & 1u && !ui.rec_done && now - ui.rec_t0 >= 1000u) {   /* REC held: the track's steps cleared */
         uint32_t i;
         uint8_t *raw = (uint8_t *)sq_pat[sq_patn % SQ_PATS].st[TRK];
         for (i = 0; i < sizeof sq_pat[0].st[0]; i++)
@@ -2084,7 +2127,7 @@ static void input(void)
         step_touched();
         app_say(TRK == SQ_KIT ? "KIT" : TRK == SQ_TAPE ? "TAPE" : "TRACK", "CLEARED");
     }
-    if (!(btn >> B_REC & 1u) && (ui.btn >> B_REC & 1u) && !ui.rec_done) {   /* REC tapped: what is played is written */
+    if (!(btn >> B_REC & 1u) && (ui.btn >> B_REC & 1u) && !ui.rec_done && !(btn >> B_HOME & 1u)) {   /* REC tapped: what is played is written */
         sq_rec ^= 1u;
         ui.rows = 0x3Fu;
         app_say("RECORD", sq_rec ? (sq_on ? "ON" : "PLAY TO START") : "OFF");

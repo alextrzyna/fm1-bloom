@@ -8,6 +8,7 @@
   the pattern's locks (128 a pattern). GLO and the knob takes a lock off; OCT− on a lock page takes all of the
   step's. On the kit a lock is one drum's; on the tape a step can lock TONE, SPEED and REVERSE. See the manual's
   sequencer chapter.
+- **Clear a project:** hold HOME and REC for two seconds, stopped. The open project is emptied and saved so.
 - **The demo song uses locks,** a few of each kind: look for the dots on its steps.
 - Projects saved by 0.3 to 0.5 open as they were, with no locks. In the simulator 0.5 opens a project this version
   has saved, without its locks; that has not been tried on an FM-1.
