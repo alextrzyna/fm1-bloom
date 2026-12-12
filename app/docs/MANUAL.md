@@ -132,7 +132,7 @@ The closed hat stops the open one.
 
 ### TAPE
 
-Six reels of narration, cut by word, and eight places for reels of your own. Each key from the lowest F is a slice (a
+Six reels of narration, cut by word, and eight places for reels of your own. Each key from the lowest F (over MIDI, from note 36) is a slice (a
 word, on the films); hold it and the tape runs on from there.
 
 - **REEL:** 0 to 5 are the films: STARS, SUMMER, POND, FRIENDS, EARTH, SPRING. 6 to 13 are your own reels, in the order
@@ -165,9 +165,9 @@ there is what the FM-1 plays. Lower and grainier is a sound in itself: it is als
 **Making a reel.** Bring a sound by choosing a file, recording from the microphone, or finding one in the Internet
 Archive (only items marked public domain or CC0 are offered). Trim it by dragging its ends, cut it into slices
 (by silence, or by hand), name it (ten capitals or digits, which the FM-1's screen shows), and choose its wear. Each
-slice is a key on the FM-1, from the lowest F. You can keep up to eight reels.
+slice is a key on the FM-1, from the lowest F (over MIDI, from note 36). You can keep up to eight reels.
 
-**The places.** Your reels are REEL 6 to 13, in the order the page lists them. Turn REEL past the films and the
+**The places.** Your reels are REEL 6 to 13, in the order the page lists them. Choose a TAPE sound first, then turn REEL past the films and the
 screen shows each reel's name. A place with no reel says EMPTY and plays nothing. A TAPE sound's REEL setting is what
 chooses them, so the sequencer's tape track and MIDI channels 5 and 6 (CC 16) play them too.
 

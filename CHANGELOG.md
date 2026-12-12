@@ -13,7 +13,7 @@
   STOPPED after five seconds) and touches nothing else: projects, sounds and the films stay. It is refused while the
   sequencer plays; the old reels are kept.
 - **REEL past the films** (6 and up) now names the eight places, 6 to 13, and 14 and up go round again. An empty place
-  says EMPTY and is silent. A device that never loads reels plays as before. (REEL 6 to 99 used to repeat the films.)
+  says EMPTY and is silent. A device that never loads reels plays the films as before. (REEL 6 to 99 used to repeat the films.)
 - **Clearing a project asks first.** HOME and REC held for two seconds now says CLEAR PROJECT n? HOLD AGAIN, and
   only a second hold within eight seconds clears it. Leaving the demo with the same hold is as it was.
 - **0.5 and locks:** a project that 0.5 opens and saves again loses its locks (0.5 does not know them). Its steps
