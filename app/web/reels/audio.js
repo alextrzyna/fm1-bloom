@@ -49,6 +49,12 @@ function wavHeader(b) {
   return null;
 }
 
+// a WAV file's length in seconds, from its header; null for anything else
+export async function wavSeconds(file) {
+  const w = wavHeader(new Uint8Array(await file.slice(0, 65536).arrayBuffer()));
+  return w ? Math.min(w.size, file.size - w.data) / (w.rate * w.align) : null;
+}
+
 // a file -> {pcm, rate, seconds (the whole file's), kept (seconds kept)}; throws Refused with the reason in words.
 // Decoded at 48 kHz (the browser resamples whatever rate the file has), averaged to mono, cut at KEEP seconds.
 export async function decodeFile(file) {

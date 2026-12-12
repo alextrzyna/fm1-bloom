@@ -22,7 +22,7 @@
 // made), state(), render(frames, {reel, note, vel, bank}) -> the preview's samples at 44,117.6 Hz, level() -> how loud
 // the preview sounds now, credits() -> the sources as plain text}.
 import { buildBank, reelSize, mulaw, linear, autoSlices, bankRoom, checkBank } from "./bank.js";
-import { decodeFile, decodeWhole, mono, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
+import { decodeFile, decodeWhole, wavSeconds, mono, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
 import { loadLibrary, saveLibrary, clearLibrary, toFile, fromFile } from "./store.js";
 import { link, LinkError, emuHere, hasMidi } from "./link.js";
 import * as archive from "./archive.js";
@@ -899,14 +899,21 @@ function linkControls() {
 // another starts), the item open (v counts openings, so an answer for one opened before is dropped), its
 // transcript's cues and the passage chosen in them ([first, last]), its sound once in ({pcm, rate, duration, from}:
 // mono, held while the item is open, so a second passage needs no second fetch, and let go when it is left), a fetch
-// under way (its AbortController), and the file the person was sent to fetch by hand ({id, name}: that item's, while
-// it is open; a file of that name dropped on the page is taken as its sound)
-const arc = { words: "", wide: false, page: 1, searchCtl: null, v: 0, it: null, cues: [], pick: null, sound: null, ctl: null, dropped: null };
+// under way (its AbortController), the file the person was sent to fetch by hand ({id, name}: that item's, while it
+// is open; a file of that name dropped on the page is taken as its sound), and load: counts each fetch or file taken,
+// so only the last one started may say anything or hold its sound
+const arc = { words: "", wide: false, page: 1, searchCtl: null, v: 0, it: null, cues: [], pick: null, sound: null, ctl: null, dropped: null, load: 0 };
 const ARC_RATE = 16000, AROUND = 5, PAD = 0.3;   // the sound decoded at; seconds kept either side of a passage; around its words
 // The most sound the page decodes at once: 30 minutes. Decoding holds the browser's whole decode (two channels, as
 // most films have) and then its mono copy: at 16 kHz that is 230 MB at its peak and 115 MB held, which a tab can be
 // expected to have; two hours would be four times that. The Prelinger films are mostly ten to twenty minutes.
 const MOST_SECONDS = 30 * 60;
+// A sound whose length is not known first (none in the item's details, or a file brought by hand that is not a WAV)
+// is decoded whole only up to 30 MB of its bytes: a limit on what the page will try, not a promise that it manages
+// (30 MB of MP3 at 128 kbit/s is half an hour; at a low bit rate it is hours, which the check after decoding refuses).
+// window.reelsArchiveCaps.decode is a test's smaller one.
+const DECODE_MOST = 30e6;
+const decodeMost = () => { const c = globalThis.reelsArchiveCaps; return c && c.decode > 0 ? c.decode : DECODE_MOST; };
 const mb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const hms = (t) => (t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, "0")}:${String(Math.floor(t % 60)).padStart(2, "0")}` : clock(t));
 const isFilm = (name) => !/\.(mp3|ogg|oga|opus|flac|wav)$/i.test(name);
@@ -920,8 +927,14 @@ function itemSay(status, alert = "", hand = null) {
   if (hand) $("arc-alert").append(" ", hand);
 }
 // the way round, for the item open: its page, what to do there, and a button to choose the file from here (on a phone
-// the place to drop a file is far up the page). how: "drop" (fetch it by hand) or "cut" (too big or too long: a piece)
+// the place to drop a file is far up the page). how: "drop" (fetch it by hand) or "cut" (too big or too long: a piece).
+// It also arms arc.dropped, so a file of the item's own name dropped anywhere on the page is taken as its sound;
+// arcLeave (the item left, another opened) and arcTake (the file taken) clear it.
 function byHand(it, how) {
+  if (it === arc.it && it.media) arc.dropped = { id: it.id, name: it.media.name.split("/").pop() };
+  return handWords(it, how);
+}
+function handWords(it, how) {
   const s = document.createElement("span"), a = document.createElement("a"), pick = document.createElement("label"), input = document.createElement("input");
   a.href = it.url; a.textContent = "its page on archive.org"; a.target = "_blank"; a.rel = "noopener noreferrer";
   pick.className = "btn hand"; pick.append("Choose the file", input);
@@ -929,8 +942,6 @@ function byHand(it, how) {
   input.addEventListener("change", () => { const f = input.files[0]; input.value = ""; if (f) arcTake(f); });
   if (how === "cut") s.append("Open ", a, ", download it, cut the part you want with another program (under 30 minutes), then choose that file here. ", pick);
   else s.append("Open ", a, ", download it, then drop the file here. If this browser still cannot read it, make it a WAV or MP3 with another program first. ", pick);
-  const f = it.media;
-  if (f) arc.dropped = { id: it.id, name: f.name.split("/").pop() };
   return s;
 }
 
@@ -1013,7 +1024,7 @@ function drawItem() {
 }
 
 // whether the item's sound can be fetched from here: not over TOO_BIG, nor longer than the page decodes
-const fetchable = (f) => !!f && !(f.size > archive.TOO_BIG) && !(f.length > MOST_SECONDS);
+const fetchable = (f) => !!f && !(f.size > archive.TOO_BIG) && !(f.length > MOST_SECONDS) && (f.length > 0 || !(f.size > decodeMost()));
 
 function drawSound() {
   const it = arc.it, f = it && it.media, btn = $("arc-fetch"), warn = $("arc-warn");
@@ -1034,6 +1045,10 @@ function drawSound() {
     warn.append(`That is longer than this page opens: 30 minutes at most, so the sound fits in the browser's memory. `, byHand(it, "cut"));
     return;
   }
+  if (!(f.length > 0) && f.size > decodeMost()) {
+    warn.append(`Its length is not given, and without it this page will not try to open a file this big whole: ${mb(decodeMost())} at most then (a limit on what it tries, not a promise it manages). `, byHand(it, "cut"));
+    return;
+  }
   if (!(f.size <= archive.WARN_BIG)) {
     warn.textContent = `${f.size ? `At ${size}` : "With no size given"}, it takes a while to come: archive.org sends a file whole, and this page keeps only the passage you choose.`;
     btn.textContent = `Fetch it anyway (${size})`;
@@ -1052,7 +1067,7 @@ async function arcSound(buf, name) {
 async function arcFetch() {
   const it = arc.it, f = it && it.media;
   if (!fetchable(f) || arc.ctl || arc.sound) return;
-  const ctl = arc.ctl = new AbortController(), bar = $("arc-progress");
+  const ctl = arc.ctl = new AbortController(), bar = $("arc-progress"), n = ++arc.load, mine = () => arc.it === it && arc.load === n;
   itemSay("");
   drawSound();
   $("arc-media").textContent = `Asking archive.org for ${f.name}${f.size ? ` (${mb(f.size)})` : ""}…`;
@@ -1062,21 +1077,21 @@ async function arcFetch() {
     const buf = await archive.media(it.id, f, (got, of) => {
       $("arc-media").textContent = `Fetching ${f.name}: ${mb(got)}${of ? ` of ${mb(of)}` : ""}…`;
       bar.value = of ? got / of : 0;
-    }, ctl.signal);
-    if (arc.it !== it) return;
+    }, ctl.signal, f.length > 0 ? Infinity : decodeMost());
+    if (!mine()) return;
     $("arc-media").textContent = `Reading ${f.name}…`;
     $("arc-stop").hidden = true;
     const sound = await arcSound(buf, f.name.split("/").pop());
-    if (arc.it !== it) return;
+    if (!mine()) return;
     arc.sound = sound;
   } catch (e) {
-    if (arc.it !== it) return;
+    if (!mine()) return;
     if (e.why === "stopped") itemSay("Stopped: nothing of it was kept.");
     else if (e.why === "big") itemSay("", `${e.message} `, byHand(it, "cut"));
     else itemSay("", e instanceof Refused ? `${e.message.replace(/\.$/, "")}${isFilm(f.name) ? " (some browsers cannot read a film's sound)" : ""}.` : e.message, byHand(it, "drop"));
   } finally {
     if (arc.ctl === ctl) arc.ctl = null;
-    if (arc.it === it) arcDrawn();
+    if (mine()) arcDrawn();
   }
 }
 function arcStop() { if (arc.ctl) { arc.ctl.abort(); arc.ctl = null; } }
@@ -1086,21 +1101,44 @@ function arcDrawn() {                            // after the sound came, or did
   else if (!$("arc-fetch").hidden) $("arc-fetch").focus();
 }
 
-// a file the person fetched by hand (or cut from the item), chosen in the item or dropped by its name: the item's
-// sound, as if it had been fetched, so the passage chosen by its words is the reel and its source is the item
+// a file the person fetched by hand (or cut from the item), chosen in the item or dropped by its name. Opened whole
+// only if its length can be known to be in bounds first (a WAV's header), or it is no bigger than decodeMost(). If it
+// can be the item's own file (as long as the item says its file is, within 2 s or 2 %; with no length given, at least
+// as long as the words run), it is the item's sound, as if fetched: the passage chosen by its words becomes the reel.
+// Otherwise (a piece cut from it, another file) the words cannot be lined up with it: it becomes a reel as it is,
+// named from the item's title, trimmed by ear, its source the item (the person said that is where it came from).
 async function arcTake(file) {
-  const it = arc.it, v = arc.v;
+  const it = arc.it, v = arc.v, n = ++arc.load, mine = () => arc.v === v && arc.load === n;
   if (!it) return;
-  if (file.size > archive.TOO_BIG) return itemSay("", `${file.name} is too big to open here (${mb(file.size)}; ${mb(archive.TOO_BIG)} at most). Cut the part you want with another program first.`);
   arcStop();
+  const cut = `Cut the part you want with another program first.`;
+  if (file.size > archive.TOO_BIG) return itemSay("", `${file.name} is too big to open here (${mb(file.size)}; ${mb(archive.TOO_BIG)} at most). ${cut}`);
+  const wav = await wavSeconds(file);
+  if (!mine()) return;
+  if (wav > MOST_SECONDS) return itemSay("", `${file.name} is ${hms(wav)} long, longer than this page opens (30 minutes). ${cut}`);
+  if (wav === null && file.size > decodeMost())
+    return itemSay("", `${file.name} is ${mb(file.size)}: without knowing its length first, this page will not try to open more than ${mb(decodeMost())} of a file whole (a limit on what it tries, not a promise it manages). ${cut}`);
   itemSay(`Reading ${file.name}…`);
+  drawSound();
   try {
     const sound = await arcSound(await file.arrayBuffer(), file.name);
-    if (v !== arc.v) return;
-    arc.sound = sound; arc.dropped = null;
-    itemSay(`The sound is in, from ${file.name}: ${arc.cues.length ? "choose a passage in its words" : "say where to start"} and make a reel of it.`);
+    if (!mine()) return;
+    arc.dropped = null;
+    const len = it.media && it.media.length, last = arc.cues.length ? arc.cues[arc.cues.length - 1].t1 : 0;
+    const own = len > 0 ? Math.abs(sound.duration - len) <= Math.max(2, 0.02 * len) : sound.duration >= last;
+    if (arc.cues.length && !own) {
+      const fit = it.title.toUpperCase().replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(Boolean)
+        .reduce((n, w) => (n.length + (n ? 1 : 0) + w.length <= 10 ? (n ? n + " " + w : w) : n), "");
+      const i = await addAudio(sound.pcm, sound.rate, fit || it.id, { source: sourceOf(it) });
+      if (!mine()) return;
+      itemSay(`${file.name} is not the item's whole sound (${hms(sound.duration)}${len ? ` of ${hms(len)}` : ""}), so its words cannot be lined up with it. ` +
+        `It is ${nameOf(reels[i], i)}, REEL ${6 + i}, as it is: trim it by ear under Shape it. Its source is kept.`);
+    } else {
+      arc.sound = sound;
+      itemSay(`The sound is in, from ${file.name}: ${arc.cues.length ? "choose a passage in its words" : "say where to start"} and make a reel of it.`);
+    }
   } catch (e) {
-    if (v !== arc.v) return;
+    if (!mine()) return;
     itemSay("", e instanceof Refused ? e.message : `${file.name} could not be taken: ${e.message}`);
   }
   arcDrawn();
@@ -1233,7 +1271,7 @@ window.reelsPage = {
                                   samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: made(r),
                                   t0: r.t0, t1: r.t1, cuts: r.cuts.slice(), length: r.src.pcm.length / r.src.rate, source: r.source })),
     selected: sel, used, room: ROOM, over, ready: reels.every(made), saved, preview: pv.status,
-    link: { busy: lk.busy, target: lk.target, found: lk.found }, sources: sources(), archive: { held: arc.sound ? arc.sound.duration : 0 } }),
+    link: { busy: lk.busy, target: lk.target, found: lk.found }, sources: sources(), archive: { held: arc.sound ? arc.sound.duration : 0, from: arc.sound ? arc.sound.from : null } }),
   render, level, credits,
 };
 

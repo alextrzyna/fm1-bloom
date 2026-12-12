@@ -168,9 +168,10 @@ export async function transcript(id, name) {
 }
 
 // a file's bytes, whole, with onProgress(got, of) as they come; stopped by `signal` (an AbortController's). Refused
-// over TOO_BIG, before and while it comes (a size that was not said, or not true, is found out on the way).
-export async function media(id, file, onProgress = () => {}, signal) {
-  const most = cap("media", TOO_BIG), big = () => new ArchiveError("big", `${file.name} is too big to fetch here.`);
+// over TOO_BIG (or `limit`, if less), before and while it comes (a size that was not said, or not true, is found out
+// on the way).
+export async function media(id, file, onProgress = () => {}, signal, limit = Infinity) {
+  const most = Math.min(cap("media", TOO_BIG), limit), big = () => new ArchiveError("big", `${file.name} is too big to fetch here.`);
   if (file.size > most) throw big();
   const res = await get(fileUrl(id, file.name), file.name, signal);
   const b = await capped(res, most, big, (got, of) => onProgress(got, of || file.size || 0), signal);

@@ -924,7 +924,8 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
 const ARC = { id: "WhyStudy1955_2", title: "Why Study Science?", pd: "http://creativecommons.org/licenses/publicdomain/" };
 const starsWav = wav("stars.wav", 24000, 1, 90, (t) => (t > 80 && t < 82 ? 0.5 * Math.sin(2 * Math.PI * 660 * t) : t > 30 && t < 31 ? 0.4 * Math.sin(2 * Math.PI * 220 * t) : 0));
 const oggMade = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", starsWav, "-ac", "2", "-c:a", "vorbis", "-strict", "-2", `${WORK}/stars.ogg`]).status === 0;
-const starsOgg = readFileSync(oggMade ? `${WORK}/stars.ogg` : starsWav);   // (no ffmpeg: the WAV's bytes under the .ogg name, which a browser decodes all the same)
+const starsOgg = readFileSync(oggMade ? `${WORK}/stars.ogg` : starsWav);
+const piece = readFileSync(wav("piece.wav", 24000, 1, 10, (t) => (t > 4 && t < 6 ? 0.5 * Math.sin(2 * Math.PI * 660 * t) : 0)));   // (a piece cut from it elsewhere)   // (no ffmpeg: the WAV's bytes under the .ogg name, which a browser decodes all the same)
 console.log(`     (the archive's sound: ${oggMade ? "Ogg Vorbis from ffmpeg" : "a WAV named .ogg: no ffmpeg here"}, ${starsOgg.length} bytes)`);
 const VTT = `WEBVTT
 
@@ -947,7 +948,8 @@ const SEARCH = {
           { identifier: "Mixed1953", title: "Half Free", year: "1953", licenseurl: [ARC.pd, "http://creativecommons.org/licenses/by/4.0/"] }],
   big: [{ identifier: "BigFilm900", title: "A Very Long Film", year: "1949", licenseurl: ARC.pd },
         { identifier: "BigFilm120", title: "A Long Film", year: "1950", licenseurl: "http://creativecommons.org/publicdomain/zero/1.0/" },
-        { identifier: "TwoHours1960", title: "Two Hours of Radio", year: "1960", licenseurl: ARC.pd }],
+        { identifier: "TwoHours1960", title: "Two Hours of Radio", year: "1960", licenseurl: ARC.pd },
+        { identifier: "NoLength1961", title: "A Film of Unknown Length", year: "1961", licenseurl: ARC.pd }],
   slow: [{ identifier: "Slow1940", title: "An Answer Too Late", year: "1940", licenseurl: ARC.pd }],
 };
 const META = {
@@ -957,7 +959,8 @@ const META = {
     { name: `${ARC.id}_meta.xml`, format: "Metadata", size: "1200" }] },
   BigFilm900: { metadata: { title: "A Very Long Film", year: "1949", licenseurl: ARC.pd }, files: [{ name: "BigFilm900.mp4", format: "MPEG4", size: "900000000" }] },
   BigFilm120: { metadata: { title: "A Long Film", year: "1950", licenseurl: "http://creativecommons.org/publicdomain/zero/1.0/" },
-                files: [{ name: "BigFilm120.ogv", format: "Ogg Video", size: "120000000" }] },
+                files: [{ name: "BigFilm120.ogv", format: "Ogg Video", size: "120000000", length: "1250.0" }] },
+  NoLength1961: { metadata: { title: "A Film of Unknown Length", year: "1961", licenseurl: ARC.pd }, files: [{ name: "NoLength1961.mp3", format: "VBR MP3", size: "45000000" }] },
   FireDrill1951: { metadata: { title: "Fire Drill", year: "1951", licenseurl: "http://creativecommons.org/publicdomain/mark/1.0/" }, files: [{ name: "FireDrill1951_meta.xml", size: "900" }] },
   TwoHours1960: { metadata: { title: "Two Hours of Radio", year: "1960", licenseurl: ARC.pd }, files: [{ name: "TwoHours1960.mp3", format: "VBR MP3", size: "43000000", length: "7230.4" }] },
   Closed1950: { metadata: { title: "Not Free At All", licenseurl: "http://creativecommons.org/licenses/by/4.0/" }, files: [{ name: "Closed1950.mp3", size: "1000" }] },
@@ -1240,10 +1243,73 @@ for (const [sound, what] of [["fail", "a fetch that fails"], ["junk", "a sound t
   const long = (await txt(page, "#arc-media")) + " " + (await txt(page, "#arc-warn"));
   check(/2:00:30/.test(long) && /30 minutes/.test(long) && !(await page.locator("#arc-fetch").isVisible()) && await page.locator("#arc-warn input[type=file]").count() === 1,
         "an item two hours long (43 MB): its length, longer than this page opens (30 minutes), not offered to fetch", long);
+  await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
+  await arcItem(page, "Unknown Length");
+  const unknown = (await txt(page, "#arc-media")) + " " + (await txt(page, "#arc-warn"));
+  check(/45\sMB/.test(unknown) && /length is not given/.test(unknown) && /30\sMB/.test(unknown) && /not a promise/.test(unknown) &&
+        !(await page.locator("#arc-fetch").isVisible()) && await page.locator("#arc-warn input[type=file]").count() === 1,
+        "an item of 45 MB whose length is not given: not opened whole (30 MB at most then, a limit on what the page tries), cut a piece", unknown);
   await page.waitForTimeout(500);
-  check(!arc.log.some((l) => /\/cors\/(BigFilm|TwoHours)/.test(l.url)) && real().length === 0, "neither big film nor the long item was fetched", arc.log.map((l) => l.url).join(" "));
+  check(!arc.log.some((l) => /\/cors\/(BigFilm|TwoHours|NoLength)/.test(l.url)) && real().length === 0, "neither big film nor the long items were fetched", arc.log.map((l) => l.url).join(" "));
   await ctx.close();
 }
+// a piece cut from the film elsewhere, chosen for an item with a transcript: the words cannot be lined up with it, so
+// it is a reel as it is, trimmed by ear, named from the item's title, its source kept; a file brought by hand over the
+// decode cap (made small here), or a WAV whose header says more than 30 minutes, is not opened whole; and a file
+// dropped while a fetch is still coming takes its place, the fetch saying nothing after it
+{
+  const { page, ctx, real, arc } = await arcOpen(1280, 1000, "fail");
+  await arcSearch(page, "stars");
+  await arcItem(page, ARC.title);
+  await page.waitForFunction(() => document.querySelectorAll("#arc-cues li").length > 0, null, { timeout: 10000 }).catch(() => {});
+  await press(page, "#arc-fetch");
+  await arcSoundIn(page);
+  await page.setInputFiles("#arc-alert input[type=file]", { name: "piece.wav", mimeType: "audio/wav", buffer: piece }, { timeout: 5000 }).catch(() => {});
+  await settle(page, 1).catch(() => {});
+  {
+    const s = await state(page), r = s.reels[0] || {}, said = await txt(page, "#arc-said") + " " + await txt(page, "#arc-alert");
+    check(s.reels.length === 1 && r.source && r.source.id === ARC.id && r.name === "WHY STUDY" && Math.abs(r.length - 10) < 0.1 && /cannot be lined up/.test(said) &&
+          !/choose a passage/i.test(said) && (s.archive || {}).held === 0,
+          "a shorter piece by hand for an item with words: no cues for it, a reel as it is (trimmed by ear), named from the title, its source kept",
+          `${r.name}, ${r.length?.toFixed(2)} s, ${JSON.stringify(r.source)}; "${said}"; held ${(s.archive || {}).held}`);
+  }
+  await page.evaluate(() => { window.reelsArchiveCaps = { decode: 50000 }; });   // (its 76 KB with no length given: over it)
+  await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
+  await arcItem(page, ARC.title);
+  const capped = await txt(page, "#arc-warn");
+  await page.setInputFiles("#arc-warn input[type=file]", { name: `${ARC.id}.ogg`, mimeType: "audio/ogg", buffer: starsOgg }, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  {
+    const said = await txt(page, "#arc-said") + " " + await txt(page, "#arc-alert");
+    check(/length is not given/.test(capped) && !(await page.locator("#arc-fetch").isVisible()) && /cut/i.test(said) && /not a promise/.test(said) &&
+          ((await state(page)).archive || {}).held === 0 && (await state(page)).reels.length === 1,
+          "over the cap for a whole decode (made small here): not fetched when no length is given, and a file by hand that big not opened", `${capped} | ${said}`);
+  }
+  await page.evaluate(() => { window.reelsArchiveCaps = {}; });
+  await page.click("#arc-back", { timeout: 5000 }).catch(() => {});
+  await arcItem(page, ARC.title);
+  await press(page, "#arc-fetch");
+  await arcSoundIn(page);
+  await page.setInputFiles("#arc-alert input[type=file]", silent40, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  {
+    const said = await txt(page, "#arc-said") + " " + await txt(page, "#arc-alert");
+    check(/40:00|longer than/.test(said) && ((await state(page)).archive || {}).held === 0, "a WAV by hand whose header says 40 minutes: refused before it is decoded", said);
+  }
+  // a fetch under way, then the item's own file dropped: the file's sound is the one held, the fetch says nothing after
+  arc.sound = "slow"; arc.slowMs = 2500;
+  await press(page, "#arc-fetch");
+  await page.waitForTimeout(300);
+  await page.setInputFiles("#file", { name: `${ARC.id}.ogg`, mimeType: "audio/ogg", buffer: starsOgg });
+  await page.waitForTimeout(4000);
+  {
+    const s = await state(page), said = await txt(page, "#arc-said") + " " + await txt(page, "#arc-alert");
+    check((s.archive || {}).from === `${ARC.id}.ogg` && (s.archive || {}).held > 80 && /from WhyStudy1955_2\.ogg: choose a passage/.test(said) && !/Stopped/.test(said) && real().length === 0,
+          "a file dropped while a fetch is coming: the file's sound is held, and the stopped fetch prints nothing over it", `${JSON.stringify(s.archive)}; "${said}"; ${real().join(" | ")}`);
+  }
+  await ctx.close();
+}
+
 // a size that lies (the file is bigger than the item says, and than the page takes) and details too long: refused
 // on the way, with the caps made small for the test (window.reelsArchiveCaps)
 {
