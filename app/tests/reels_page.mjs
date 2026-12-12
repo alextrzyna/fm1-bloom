@@ -44,7 +44,7 @@ const hifi = wav("hifi.wav", 96000, 2, 2, (t, c) => 0.4 * Math.sin(2 * Math.PI *
 // ---------------------------------------------------------------- Web MIDI as the test has it
 // The page's Web MIDI, put in before any of its scripts: midi "refuse" (the browser said no), "none" (no Web MIDI, as
 // Firefox or Safari may be), "empty" (allowed, no ports), or "fm1" (a simulated BLOOM FM-1, fakeFm1). Runs in the page.
-function fakeMidi({ midi, room, ms }) {
+function fakeMidi({ midi, room, ms, twins = false }) {
   if (ms) window.reelsLinkMs = ms;               // (link.js: a shorter wait for an answer, so a pulled cable takes less time)
   if (midi === "none") { delete Navigator.prototype.requestMIDIAccess; return; }
   const set = (f) => Object.defineProperty(Navigator.prototype, "requestMIDIAccess", { configurable: true, writable: true, value: f });
@@ -52,12 +52,6 @@ function fakeMidi({ midi, room, ms }) {
   const access = { inputs: new Map(), outputs: new Map(), sysexEnabled: true, onstatechange: null, addEventListener() {}, removeEventListener() {} };
   set(() => { window.fm1Asked = (window.fm1Asked || 0) + 1; return Promise.resolve(access); });
   if (midi !== "fm1") return;
-  // a BLOOM FM-1 as the companion's files see it (docs/COMPANION.md 0x60, 0x61; app.c's file 0): one file, "reels".
-  // dev: what the test reads and changes: busy (the sequencer plays), refuse (the bank refused at commit), dropAfter
-  // (that many data frames, then nothing answered: the cable pulled; the load ends lapseMs later, as the FM-1's does
-  // after five seconds, but the platform's write stays open to be resumed), deaf (nothing answered), slowMs.
-  const dev = window.fm1 = { room, bank: new Uint8Array(0), busy: false, refuse: false, dropAfter: -1, lapseMs: 100, deaf: false,
-    slowMs: 0, loading: false, frames: 0, begins: 0, fresh: 0, statuses: [] };
   const pack7 = (d) => { const o = []; let a = 0, n = 0; for (const b of d) { a |= b << n; n += 8; while (n >= 7) { o.push(a & 127); a >>= 7; n -= 7; } } if (n) o.push(a & 127); return o; };
   const unpack7 = (s) => { const o = []; let a = 0, n = 0; for (const b of s) { a |= (b & 127) << n; n += 7; while (n >= 8) { o.push(a & 255); a >>= 8; n -= 8; } } return Uint8Array.from(o); };
   const frame = (cmd, body) => { let s = 0; for (const b of body) s += b; const n = body.length; return Uint8Array.from([0xf0, ...pack7([0, 0x59, cmd, n & 255, n >> 8 & 255, n >> 16 & 255, ...body, ~s & 255]), 0xf7]); };
@@ -65,69 +59,103 @@ function fakeMidi({ midi, room, ms }) {
   const crc32 = (b) => { let c = ~0 >>> 0; for (const x of b) c = T[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
   const p32 = (v) => [v & 255, v >> 8 & 255, v >> 16 & 255, v >>> 24 & 255], u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
   const text = (s) => [...s].map((c) => c.charCodeAt(0)).concat(0);
-  const heard = new Set();
-  const input = { id: "fake-in", name: "BLOOM FM-1", type: "input", state: "connected", connection: "open", onmidimessage: null,
-    open: () => Promise.resolve(input), close: () => Promise.resolve(input),
-    addEventListener: (t, f) => t === "midimessage" && heard.add(f), removeEventListener: (t, f) => heard.delete(f) };
-  const answer = (cmd, body) => setTimeout(() => { const e = { data: frame(cmd, body) }; input.onmidimessage?.(e); for (const f of [...heard]) f(e); }, dev.slowMs);
-  const cw = { on: false, size: 0, crc: 0, next: 0 };
-  let buf = null;
-  function take(msg) {
-    if (dev.deaf || msg[0] !== 0xf0 || msg[msg.length - 1] !== 0xf7) return;
-    const u = unpack7(msg.subarray(1, msg.length - 1));
-    if (u.length < 7 || u[0] !== 0 || u[1] !== 0x59) return;
-    const cmd = u[2], b = u.subarray(6, 6 + (u[3] | u[4] << 8 | u[5] << 16));
-    if (cmd === 0x60)
-      return answer(0x60, [3, ...p32(0x23), 0, 1, 0, 2, 1, 0, 0, 0, ...text("FM-1_256600"), ...text("BLOOM"), ...text("0.7"), 0,
-        0, 0, 0, 0, 0, 0, 0, 2, 0x61, 1, 0x62, 0]);
-    if (cmd !== 0x61) return;
-    const op = b[0], i = b[1] | b[2] << 8, st = (s, ...rest) => { dev.statuses.push(op + ":" + s); answer(0x61, [op, s, i & 255, i >> 8, ...rest]); };
-    if (i !== 0) return st(2, ...(op === 0 ? [1, 0] : []));
-    if (op === 0) return st(0, 1, 0, 4, 7, ...p32(dev.bank.length), ...p32(dev.room), ...text("reels"));
-    if (op === 1) { const off = u32(b, 3), n = Math.min(b[7] | b[8] << 8, 256, dev.bank.length - off); return st(0, ...p32(off), ...dev.bank.subarray(off, off + n)); }
-    if (op === 2) return st(0, ...p32(dev.bank.length), ...p32(crc32(dev.bank)));
-    if (op === 3) {
-      const size = u32(b, 3), crc = u32(b, 7);
-      if (size > dev.room) return st(4);
-      if (dev.busy) return st(1);
-      dev.begins++;
-      if (!(cw.on && cw.size === size && cw.crc === crc)) {        // (the same again: it resumes where it stands)
-        Object.assign(cw, { on: true, size, crc, next: 0 });
-        buf = new Uint8Array(size); dev.bank = new Uint8Array(0); dev.loading = true; dev.frames = 0; dev.fresh++;
+  // a BLOOM FM-1 as the companion's files see it (docs/COMPANION.md 0x60, 0x61; app.c's file 0): one file, "reels".
+  // Its dev is what the test reads and changes:
+  //   busy (the sequencer plays), refuse (the bank refused at commit), slowMs (every answer that late), beginMs (a
+  //   begin's answer that much later still: the erase), limit (a begin above it refused with 4, whatever the list says)
+  //   dropAfter (that many data frames, then nothing heard: the cable pulled; the load ends lapseMs later, as the
+  //   FM-1's does after five seconds, but the platform's write stays open to be resumed), dropAtCommit (the same at
+  //   the commit, unheard), deaf (nothing heard)
+  //   endAfter (that many data frames, then the write ends on the device: switched off and on, a delete from another
+  //   tab; frames after it are answered 7 with next 0), endAlways (every data frame finds the write ended)
+  //   loseCommit (one commit done, its answer lost); readStatus (every read and sum answered so); claims (the size it
+  //   says its file has)
+  //   counted: begins, beginFrames (every begin heard, sent again or not), fresh (begins that started anew), statuses
+  function device(name, tag) {
+    const dev = { room, bank: new Uint8Array(0), busy: false, refuse: false, dropAfter: -1, dropAtCommit: false, lapseMs: 100, deaf: false,
+      slowMs: 0, beginMs: 0, limit: Infinity, endAfter: -1, endAlways: false, loseCommit: false, readStatus: 0, claims: null,
+      loading: false, frames: 0, begins: 0, beginFrames: 0, fresh: 0, statuses: [] };
+    const heard = new Set();
+    const input = { id: "fake-in" + tag, name, type: "input", state: "connected", connection: "open", onmidimessage: null,
+      open: () => Promise.resolve(input), close: () => Promise.resolve(input),
+      addEventListener: (t, f) => t === "midimessage" && heard.add(f), removeEventListener: (t, f) => heard.delete(f) };
+    const answer = (cmd, body, late = 0) => setTimeout(() => { const e = { data: frame(cmd, body) }; input.onmidimessage?.(e); for (const f of [...heard]) f(e); }, dev.slowMs + late);
+    const cw = { on: false, size: 0, crc: 0, next: 0 };
+    const lapse = () => { dev.deaf = true; setTimeout(() => { dev.loading = false; }, dev.lapseMs); };
+    let buf = null;
+    function take(msg) {
+      if (dev.deaf || msg[0] !== 0xf0 || msg[msg.length - 1] !== 0xf7) return;
+      const u = unpack7(msg.subarray(1, msg.length - 1));
+      if (u.length < 7 || u[0] !== 0 || u[1] !== 0x59) return;
+      const cmd = u[2], b = u.subarray(6, 6 + (u[3] | u[4] << 8 | u[5] << 16));
+      if (cmd === 0x60)
+        return answer(0x60, [3, ...p32(0x23), 0, 1, 0, 2, 1, 0, 0, 0, ...text("FM-1_256600"), ...text("BLOOM"), ...text("0.7"), 0,
+          0, 0, 0, 0, 0, 0, 0, 2, 0x61, 1, 0x62, 0]);
+      if (cmd !== 0x61) return;
+      const op = b[0], i = b[1] | b[2] << 8;
+      const st = (s, ...rest) => { dev.statuses.push(op + ":" + s); answer(0x61, [op, s, i & 255, i >> 8, ...rest], op === 3 ? dev.beginMs : 0); };
+      if (i !== 0) return st(2, ...(op === 0 ? [1, 0] : []));
+      const size = dev.claims ?? dev.bank.length;
+      if (op === 0) return st(0, 1, 0, 4, 7, ...p32(size), ...p32(dev.room), ...text("reels"));
+      if (op === 1) {
+        if (dev.readStatus) return st(dev.readStatus);
+        const off = u32(b, 3);
+        if (off > dev.bank.length) return st(4);
+        const n = Math.min(b[7] | b[8] << 8, 256, dev.bank.length - off);
+        return st(0, ...p32(off), ...dev.bank.subarray(off, off + n));
       }
-      return st(0, ...p32(cw.next));
-    }
-    if (op === 4) {
-      const off = u32(b, 3), d = b.subarray(7);
-      if (!cw.on || off > cw.next) return st(7, ...p32(cw.on ? cw.next : 0));
-      if (dev.dropAfter >= 0 && ++dev.frames > dev.dropAfter) {   // the cable pulled: nothing more heard, the load lapses
-        dev.dropAfter = -1; dev.deaf = true;
-        setTimeout(() => { dev.loading = false; }, dev.lapseMs);
-        return;
+      if (op === 2) return dev.readStatus ? st(dev.readStatus) : st(0, ...p32(size), ...p32(crc32(dev.bank)));
+      if (op === 3) {
+        dev.beginFrames++;
+        const size = u32(b, 3), crc = u32(b, 7);
+        if (size > dev.room || size > dev.limit) return st(4);
+        if (dev.busy) return st(1);
+        dev.begins++;
+        if (!(cw.on && cw.size === size && cw.crc === crc)) {      // (the same again: it resumes where it stands)
+          Object.assign(cw, { on: true, size, crc, next: 0 });
+          buf = new Uint8Array(size); dev.bank = new Uint8Array(0); dev.loading = true; dev.frames = 0; dev.fresh++;
+        }
+        return st(0, ...p32(cw.next));
       }
-      const skip = cw.next - off;
-      if (d.length > skip) {
-        if (dev.busy) return st(1, ...p32(cw.next));
-        if (!dev.loading) { cw.on = false; return st(6, ...p32(0)); }   // (the FM-1 ended that load: nothing to write it to)
-        buf.set(d.subarray(skip), cw.next); cw.next += d.length - skip;
+      if (op === 4) {
+        const off = u32(b, 3), d = b.subarray(7);
+        if (cw.on && (dev.endAlways || (dev.endAfter >= 0 && dev.frames >= dev.endAfter))) {   // the write ends on the device
+          dev.endAfter = -1; cw.on = false; dev.loading = false; dev.bank = new Uint8Array(0);
+        }
+        if (!cw.on || off > cw.next) return st(7, ...p32(cw.on ? cw.next : 0));
+        if (dev.dropAfter >= 0 && ++dev.frames > dev.dropAfter) { dev.dropAfter = -1; return lapse(); }
+        if (dev.dropAfter < 0) dev.frames++;
+        if (d.length > cw.size - off) return st(4, ...p32(cw.next));
+        const skip = cw.next - off;
+        if (d.length > skip) {
+          if (dev.busy) return st(1, ...p32(cw.next));
+          if (!dev.loading) { cw.on = false; return st(6, ...p32(0)); }   // (the FM-1 ended that load: nothing to write it to)
+          buf.set(d.subarray(skip), cw.next); cw.next += d.length - skip;
+        }
+        return st(0, ...p32(cw.next));
       }
-      return st(0, ...p32(cw.next));
+      if (op === 5) {
+        if (dev.dropAtCommit) { dev.dropAtCommit = false; return lapse(); }
+        if (!cw.on || cw.next !== cw.size) return st(7);
+        if (dev.busy) return st(1);
+        cw.on = false;
+        const s = crc32(buf) !== cw.crc ? 5 : dev.refuse || !dev.loading ? 6 : 0;   // (a load the FM-1 ended has nothing to commit)
+        dev.loading = false;
+        dev.bank = s ? new Uint8Array(0) : buf;
+        if (dev.loseCommit) { dev.loseCommit = false; dev.statuses.push("5:lost"); return; }
+        return st(s, ...p32(cw.size), ...p32(cw.crc));
+      }
+      if (op === 6) { if (dev.busy) return st(1); cw.on = false; dev.loading = false; dev.bank = new Uint8Array(0); return st(0); }
+      return st(9);
     }
-    if (op === 5) {
-      if (!cw.on || cw.next !== cw.size) return st(7);
-      if (dev.busy) return st(1);
-      cw.on = false; dev.loading = false;
-      const s = crc32(buf) !== cw.crc ? 5 : dev.refuse ? 6 : 0;
-      dev.bank = s ? new Uint8Array(0) : buf;
-      return st(s, ...p32(cw.size), ...p32(cw.crc));
-    }
-    if (op === 6) { if (dev.busy) return st(1); cw.on = false; dev.loading = false; dev.bank = new Uint8Array(0); return st(0); }
-    return st(9);
+    const output = { id: "fake-out" + tag, name, type: "output", state: "connected", connection: "open",
+      open: () => Promise.resolve(output), close: () => Promise.resolve(output), send: (d) => take(Uint8Array.from(d)) };
+    access.inputs.set(input.id, input);
+    access.outputs.set(output.id, output);
+    return dev;
   }
-  const output = { id: "fake-out", name: "BLOOM FM-1", type: "output", state: "connected", connection: "open",
-    open: () => Promise.resolve(output), close: () => Promise.resolve(output), send: (d) => take(Uint8Array.from(d)) };
-  access.inputs.set(input.id, input);
-  access.outputs.set(output.id, output);
+  window.fm1 = device("BLOOM FM-1", "");
+  if (twins) window.fm1b = device("BLOOM FM-1 B", "-b");
 }
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -477,7 +505,8 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   await fm1(() => { window.fm1.refuse = false; window.fm1.dropAfter = 3; });
   await press(page, "#load");
   await linkDone(page);
-  check(/try again/i.test(await txt(page, "#link-alert")), "the cable pulled during a load: the link dropped, try again", await words(page));
+  check(/try again/i.test(await txt(page, "#link-alert")) && /no reels of yours/.test(await txt(page, "#link-alert")),
+        "the cable pulled during a load: the link dropped, try again, and the FM-1 may have no reels of yours now", await words(page));
   await page.waitForTimeout(300);                 // (the FM-1 has ended the load by now; the platform still offers to resume it)
   const n0 = await fm1(() => [window.fm1.begins, window.fm1.fresh, window.fm1.statuses.length]);
   await fm1(() => { window.fm1.deaf = false; });
@@ -487,6 +516,55 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   check(same(got.dev, loaded) && got.begins - n0[0] === 2 && got.fresh - n0[1] === 1 && got.st.slice(n0[2]).includes("4:6") && /Loaded 2 reels/.test(await words(page)),
         "pressed again: the write resumed, the FM-1 refused it (it had ended that load), so it began afresh and loaded",
         `begins +${got.begins - n0[0]}, fresh +${got.fresh - n0[1]}, ${got.st.slice(n0[2], n0[2] + 4).join(" ")}; ${await words(page)}`);
+
+  // the write ended on the device partway (switched off and on, a delete from elsewhere): one fresh begin, and loaded
+  const k = async () => fm1(() => ({ fresh: window.fm1.fresh, n: window.fm1.statuses.length, beginFrames: window.fm1.beginFrames }));
+  let k0 = await k();
+  await fm1(() => { window.fm1.endAfter = 3; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
+  check(same(got.dev, loaded) && got.fresh - k0.fresh === 2 && got.st.slice(k0.n).includes("4:7") && /Loaded 2 reels/.test(await words(page)),
+        "the write ended on the FM-1 mid-load (7, next 0): one fresh begin, and loaded", `fresh +${got.fresh - k0.fresh}; ${await words(page)}`);
+  k0 = await k();
+  await fm1(() => { window.fm1.endAlways = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => window.fm1.statuses.slice());
+  const sevens = got.slice(k0.n).filter((x) => x === "4:7").length;
+  check(!(await state(page)).link.busy && sevens >= 1 && sevens <= 8 && /ended/.test(await txt(page, "#link-alert")),
+        "a write that keeps ending on the FM-1: the page stops after a few frames and says so", `${sevens} refused frames; ${await words(page)}`);
+  await fm1(() => { window.fm1.endAlways = false; window.fm1.dropAtCommit = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  await page.waitForTimeout(300);
+  k0 = await k();
+  await fm1(() => { window.fm1.deaf = false; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
+  check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:6") && got.fresh - k0.fresh === 1 && /Loaded 2 reels/.test(await words(page)),
+        "a commit unheard and the load lapsed: the resumed commit refused (6), so a fresh begin, and loaded (not called refused)",
+        `${got.st.slice(k0.n, k0.n + 4).join(" ")}; fresh +${got.fresh - k0.fresh}; ${await words(page)}`);
+  k0 = await k();
+  await fm1(() => { window.fm1.loseCommit = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), st: window.fm1.statuses.slice() }));
+  check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:lost") && got.st.slice(k0.n).includes("2:0") && /Loaded 2 reels/.test(await words(page)),
+        "a commit done whose answer was lost: the FM-1's sum shows the bank there, and it says loaded", `${got.st.slice(-4).join(" ")}; ${await words(page)}`);
+  await fm1(() => { window.fm1.limit = 1000; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/holds/.test(await txt(page, "#link-alert")) && /12,707/.test(await txt(page, "#link-alert")), "a begin refused as too big (4): said with both figures", await words(page));
+  await fm1(() => { window.fm1.limit = Infinity; window.fm1.beginMs = 700; });
+  k0 = await k();
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => window.fm1.beginFrames);
+  check(got - k0.beginFrames === 1 && /Loaded 2 reels/.test(await words(page)), "a begin slower than the other answers (the erase) is waited for, not sent again",
+        `${got - k0.beginFrames} begins sent; ${await words(page)}`);
+  await fm1(() => { window.fm1.beginMs = 0; });
 
   await fm1(() => { window.fm1.slowMs = 6; });
   await press(page, "#load");
@@ -505,6 +583,18 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
         "Read: the FM-1's reels in the library (names, rates, depths, slices, samples, sizes), the same bank byte for byte",
         `${JSON.stringify(reelsOf(s).map((r) => [r.name, r.slices.length, r.samples, r.bytes]))} vs ${JSON.stringify(was.map((r) => [r.name, r.slices.length, r.samples, r.bytes]))}`);
   check(/Read 2 reels/.test(await words(page)) && /copy/i.test(await words(page)), "and it says their sound is the FM-1's copy", await words(page));
+  for (const [what, set, want] of [["the FM-1 cannot read its memory (6)", { readStatus: 6 }, /could not read/],
+                                   ["reading the reels not allowed (3)", { readStatus: 3 }, /does not let/],
+                                   ["a size larger than any bank", { claims: 900000 }, /more than/]]) {
+    const n = await fm1(() => window.fm1.statuses.length);
+    await page.evaluate((o) => Object.assign(window.fm1, o), set);
+    await press(page, "#read");
+    await linkDone(page);
+    const reads = (await fm1(() => window.fm1.statuses.slice())).slice(n).filter((x) => x.startsWith("1:")).length;
+    check(want.test(await txt(page, "#link-alert")) && (set.claims ? reads === 0 : true) && JSON.stringify(reelsOf(await state(page))) === JSON.stringify(was),
+          `Read: ${what}: said as it is, the library kept`, await words(page));
+    await fm1(() => Object.assign(window.fm1, { readStatus: 0, claims: null }));
+  }
   await fm1(() => { window.fm1.bank = window.fm1.bank.slice(); window.fm1.bank[900] ^= 0x55; });
   await press(page, "#read");
   await linkDone(page);
@@ -535,10 +625,46 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
   await ctx.close();
 }
 
-// the emulator in a second tab (its port part): load, REEL 6 on the tape track, a slice heard, read back, busy while
-// its sequencer plays, kept across a reload (emu = ["data"]), cleared
+// two FM-1s with BLOOM answering: said, nothing sent
 {
-  const { page, ctx, errors } = await open(1280, 1000, { midi: "refuse" });
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "fm1", room: 155432, ms: 300, twins: true });
+  await twoReels(page);
+  await press(page, "#load");
+  await linkDone(page);
+  const begins = await page.evaluate(() => window.fm1.begins + window.fm1b.begins);
+  check(/Two FM-1s/.test(await txt(page, "#link-alert")) && begins === 0 && errors.length === 0, "two FM-1s answering: said, and nothing sent", await words(page));
+  await ctx.close();
+}
+// "Load them" while a reel is being made again says so; leaving the page during a load is asked about
+{
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "fm1", room: 155432, ms: 300 });
+  await twoReels(page);
+  await press(page, "#load");
+  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
+  await page.evaluate(() => { const el = document.getElementById("trim-l"); el.focus(); el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+  await press(page, "#link-go");
+  check(/being made/.test(await txt(page, "#link-alert")) && await page.evaluate(() => window.fm1.begins === 0), "Load them while a reel is being made again: said, nothing sent", await words(page));
+  await settle(page, 2);
+  await press(page, "#load");
+  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
+  await page.evaluate(() => { window.fm1.slowMs = 10; });
+  await press(page, "#link-go");
+  await page.waitForFunction(() => document.getElementById("link-progress").value > 0.1, null, { timeout: 10000 }).catch(() => {});
+  const asked = new Promise((ok) => page.once("dialog", (d) => { ok(d.type()); d.dismiss().catch(() => {}); }));
+  await page.close({ runBeforeUnload: true });
+  const type = await Promise.race([asked, new Promise((ok) => setTimeout(() => ok("none"), 3000))]);
+  const left = page.isClosed();
+  if (!left) await linkDone(page, 30000);
+  const w = left ? "(the page closed)" : await words(page);
+  check(type === "beforeunload" && !left && /Loaded 2 reels/.test(w) && errors.length === 0,
+        "leaving the page during a load: the browser asks first, and staying lets it finish", `${type}; ${w}`);
+  await ctx.close();
+}
+
+// the emulator in a second tab (its port part): load, REEL 6 on the tape track, a slice heard, read back, busy while
+// its sequencer plays, kept across a reload (emu = ["data"]), cleared; the FM-1 (simulated) still warned of after it
+{
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "fm1", room: 155432, ms: 300 });
   page.on("dialog", (d) => d.accept());
   const emu = await ctx.newPage(), emuErrors = [];
   emu.on("pageerror", (e) => emuErrors.push(String(e)));
@@ -634,6 +760,10 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
   await press(page, "#clear-fm1");
   await linkDone(page);
   check(await saidSoon("REELS CLEARED"), "Clear: the emulator says REELS CLEARED", `${await said()}; ${await words(page)}`);
+  await press(page, "#load");
+  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
+  check(await page.locator("#link-ask").isVisible() && /the FM-1 goes quiet/.test(await txt(page, "#link-ask")) && await page.evaluate(() => window.fm1.begins === 0),
+        "after loading into the emulator, the first load onto the FM-1 still warns first", await txt(page, "#link-ask"));
   check(errors.length === 0 && emuErrors.length === 0, "no errors on the page or the emulator", [...errors, ...emuErrors].join(" | "));
   await ctx.close();
 }

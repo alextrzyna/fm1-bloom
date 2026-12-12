@@ -733,8 +733,9 @@ function keepControls() {
 // ---- the FM-1 and the emulator -----------------------------------------------------------------------------------
 
 // target: where Read and Clear go (the FM-1, or the emulator once the reels went there); found: the port of the BLOOM
-// that answered last; asked: the person was told, this visit, what a load does; waiting: a load that waits for them
-const lk = { busy: false, target: hasMidi() ? "fm1" : "emu", found: null, asked: false, links: {}, waiting: null };
+// that answered last; asked: the person was told, this visit, what a load does there (each place its own: the
+// emulator's warning is not the FM-1's); waiting: a load that waits for them; sending: a load under way
+const lk = { busy: false, target: hasMidi() ? "fm1" : "emu", found: null, asked: { fm1: false, emu: false }, links: {}, waiting: null, sending: false };
 const THE = { fm1: "the FM-1", emu: "the emulator" }, ONTO = { fm1: "onto the FM-1", emu: "into the emulator" };
 const linkTo = (where) => (lk.links[where] ||= link(where));
 const reelWord = (n) => `${n} reel${n === 1 ? "" : "s"}`;
@@ -799,7 +800,7 @@ function loadTo(where) {
     if (!f) throw linkTo(where).missing();
     const bytes = window.reelsPage.bank(), n = reels.length;
     if (!bytes) throw new LinkError("big", `${cap(THE[where])} holds ${fmt(ROOM)} bytes of reels, and these take more: wear them more, trim them, or take one off.`);
-    if (lk.asked) return send(where, bytes, n);
+    if (lk.asked[where]) return send(where, bytes, n);
     $("link-ask-text").textContent = `${cap(THE[where])} answered, with room for ${fmt(ROOM)} bytes of reels. While these ${reelWord(n)} load, ` +
       `${THE[where]} goes quiet and its keys do nothing for a moment, and the reels on it now are replaced by these.`;
     lk.waiting = where;
@@ -807,10 +808,11 @@ function loadTo(where) {
   });
 }
 async function send(where, bytes, n) {
-  lk.asked = true;
+  lk.asked[where] = true;
   linkSay(`Loading ${reelWord(n)} ${ONTO[where]}… It stays quiet until they are in.`);
   progress(0, bytes.length);
-  await linkTo(where).load(bytes, progress);
+  lk.sending = true;
+  try { await linkTo(where).load(bytes, progress); } finally { lk.sending = false; }
   return `Loaded ${reelWord(n)} ${ONTO[where]}: REEL ${n > 1 ? `6 to ${5 + n}` : "6"} on its tape track.`;
 }
 
@@ -855,7 +857,12 @@ function linkControls() {
     const where = lk.waiting, bytes = window.reelsPage.bank();
     $("link-ask").hidden = true;
     lk.waiting = null;
-    if (where && bytes) linkRun(() => send(where, bytes, reels.length));
+    if (!where) return;
+    if (!bytes) return linkSay("", "A reel is still being made, so nothing was sent. Press Load again once it is ready.");
+    linkRun(() => send(where, bytes, reels.length));
+  });
+  window.addEventListener("beforeunload", (e) => {   // (leaving mid-load leaves the FM-1 with no reels of yours)
+    if (lk.sending) { e.preventDefault(); e.returnValue = ""; }
   });
   $("link-cancel").addEventListener("click", () => { lk.waiting = null; $("link-ask").hidden = true; linkSay("Nothing was sent."); });
   $("read").addEventListener("click", readBack);

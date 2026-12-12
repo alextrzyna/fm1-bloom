@@ -8,16 +8,18 @@
 //   await l.find() -> {name, room, size} | null;  await l.load(bytes, onProgress);  await l.read(onProgress) -> bytes;
 //   await l.clear();  l.missing() -> the LinkError that says nothing answered (when find gave null)
 // Every failure is a LinkError: its message is for the person, in words; `why` names the case for the page (busy,
-// none, nomidi, denied, other, old, big, refused, dropped, flash, odd).
+// none, nomidi, denied, other, two, old, big, refused, ended, dropped, flash, odd).
 //
-// The waits: the FM-1 answers a begin only once it has erased the sectors the bank will cover (up to 38: about a
-// second) and a commit once TAPE has checked the whole bank (a few hundred milliseconds), so a request is given 3 s
-// before it is sent again, three times in all (the companion page gives 1 s). A data frame lost is sent again within
-// the FM-1's five seconds. window.reelsLinkMs, if set, is a test's shorter wait.
+// The waits: a request is given 3 s before it is sent again, three times in all (the companion page gives 1 s), so a
+// data frame lost is sent again within the FM-1's five seconds. A begin is answered only once the FM-1 has erased
+// the sectors the bank will cover (up to 38: about a second) and a commit once TAPE has checked the whole bank (a
+// few hundred milliseconds): those two are given four times as long. window.reelsLinkMs, if set, is a test's
+// shorter wait.
 import { Companion, CompanionError, findCompanions, crc32 } from "../companion/companion.js";
+import { bankRoom } from "./bank.js";
 
-const BEGIN = 3, DATA = 4, COMMIT = 5, DELETE = 6, CHUNK = 512;
-const WAIT = () => globalThis.reelsLinkMs || 3000;
+const READ = 1, SUM = 2, BEGIN = 3, DATA = 4, COMMIT = 5, DELETE = 6, CHUNK = 512, STUCK = 4;
+const WAIT = () => globalThis.reelsLinkMs || 3000, SLOW = 4;
 const p32 = (v) => [v & 0xff, v >> 8 & 0xff, v >> 16 & 0xff, v >>> 24 & 0xff];
 const u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
 const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -63,14 +65,21 @@ export function link(where) {
     catch (e) {
       if (e instanceof LinkError) throw e;
       if (e instanceof CompanionError && e.code === "busy") throw words(1);
-      if (e instanceof CompanionError && e.code !== "silent")   // (a read that came in wrong: its CRC-32, a short chunk)
+      if (e instanceof CompanionError && e.code !== "silent")   // (an answer that came in wrong)
         throw new LinkError("dropped", `Some bytes were damaged on the way from ${the}. Try again.`);
       throw dropped();
     }
   }
+  let loading = false;                           // (what "stopped answering" means depends on it)
   const dropped = () => new LinkError("dropped", where === "emu" ?
-    "The emulator stopped answering. Keep its tab open and switched on, and try again." :
-    "The FM-1 stopped answering. Check its USB cable and try again: a load goes on from where it stopped.");
+    `The emulator stopped answering${loading ? " partway through the load" : ""}. Keep its tab open and switched on, and try again.` :
+    loading ? "The FM-1 stopped answering partway through the load. Five seconds after it last heard from this page it gives up the load, " +
+      "and then has no reels of yours until they are loaded again. Check its USB cable and try again." :
+      "The FM-1 stopped answering. Check its USB cable and try again.");
+  // the write gone on the FM-1 while it came (switched off and on with the cable in, or a begin or delete from another
+  // page or tool): what came is erased
+  const ended = () => new LinkError("ended", `${The} ended the load partway (switched off and on, or another page or tool used it), ` +
+    `so it has no reels of yours now. Try again.`);
 
   // a status (docs/COMPANION.md) at a step of a request, in words
   function words(st, step = "", n = 0) {
@@ -84,7 +93,7 @@ export function link(where) {
         new LinkError("refused", `${The} checked the bank and refused it: it is not one it can play, so ${the} has no reels of yours now. Try loading again; if it is refused again, this page has a fault.`) :
         new LinkError("flash", step === "begin" ? `${The} could not make room for the reels in its memory. Try again; if it happens again, switch it off and on.` :
           `${The} could not keep the reels in its memory. Try again; if it happens again, switch it off and on.`);
-      case 7: return new LinkError("dropped", `The link to ${the} dropped partway. Try again: it goes on from where it stopped.`);
+      case 7: return new LinkError("dropped", `The link to ${the} dropped partway, and ${the} may have no reels of yours now. Try again.`);
       default: return new LinkError("odd", `${The} did not understand this page (its answer was ${st}). Update BLOOM, and this page (reload it).`);
     }
   }
@@ -94,8 +103,11 @@ export function link(where) {
     const a = await access();
     const found = (await findCompanions(a)).filter((f) => (where === "emu") === isEmu(f));
     if (!found.length) return null;
-    const f = found.find((x) => x.hello.name === "BLOOM");
+    const blooms = found.filter((x) => x.hello.name === "BLOOM"), f = blooms[0];
     if (!f) throw new LinkError("other", `${The} runs ${found[0].hello.name}, not BLOOM. Install BLOOM on it to load reels.`);
+    if (blooms.length > 1) throw new LinkError("two", where === "emu" ?
+      "Two emulators are open in this browser. Close all but one, and try again." :
+      `Two FM-1s with BLOOM answered (${blooms.map((x) => x.name).join(" and ")}). Unplug the one you do not mean, and try again.`);
     if (dev) dev.c.close();
     const c = new Companion(f.input, f.output, { timeout: WAIT(), tries: 3 });
     const file = (await ask(() => c.files())).find((x) => x.name === "reels");
@@ -111,38 +123,91 @@ export function link(where) {
     return dev;
   }
   const op = (d, o, body = []) => ask(() => d.c.fileOp(o, d.i, body));
+  async function slow(d, o, body = []) {         // (a begin's erase, a commit's check: waited for longer)
+    d.c.timeout = SLOW * WAIT();
+    try { return await op(d, o, body); } finally { d.c.timeout = WAIT(); }
+  }
 
-  // the bank, whole: begin (it resumes a write cut short), the data in order, commit. The FM-1 ends a load five
-  // seconds after its last frame and erases what came, but the platform still offers to resume it: the first data
-  // frame is then refused (6) and the write dropped, so on a 6 in the data it begins once more from the start
+  // the bank, whole: begin (it resumes a write cut short), the data in order, commit; onProgress(bytes gone, all).
+  // The FM-1 ends a load five seconds after its last frame and erases what came, but the platform still offers to
+  // resume the write: its first data frame is then refused (6), or a commit with nothing left to send is (6). A
+  // write that ended on the FM-1 otherwise (switched off and on) answers a frame with 7 and next 0. Each of those
+  // begins once more from the start, once; a frame that does not move the write on, a few times over, ends it.
   async function load(bytes, onProgress) {
     const d = await found();
     if (bytes.length > d.room) throw words(4, "", bytes.length);
-    const crc = crc32(bytes);
-    for (let again = 0; ; again++) {
-      let [st, b] = await op(d, BEGIN, [...p32(bytes.length), ...p32(crc)]);
-      if (st) throw words(st, "begin", bytes.length);
-      let next = u32(b, 0), lapsed = false;
-      if (onProgress) onProgress(next, bytes.length);
-      while (next < bytes.length) {
-        [st, b] = await op(d, DATA, [...p32(next), ...bytes.subarray(next, next + CHUNK)]);
-        if (st === 6 && !again) { lapsed = true; break; }
-        if ((st && st !== 7) || b.length < 4) throw words(st, "data");
-        next = u32(b, 0);                        // (7: one past where it stands; it says where, and it goes on from there)
-        if (onProgress) onProgress(next, bytes.length);
+    const crc = crc32(bytes), n = bytes.length;
+    loading = true;
+    try {
+      for (let again = false; ; again = true) {
+        let [st, b] = await slow(d, BEGIN, [...p32(n), ...p32(crc)]);
+        if (st) throw words(st, "begin", n);
+        let next = u32(b, 0), stuck = 0, gone = false;
+        const resumed = next > 0;
+        if (onProgress) onProgress(next, n);
+        while (next < n) {
+          const at = next;
+          [st, b] = await op(d, DATA, [...p32(at), ...bytes.subarray(at, at + CHUNK)]);
+          const now = b.length >= 4 ? u32(b, 0) : 0;
+          if (st === 6 || (st === 7 && now === 0 && at > 0)) {
+            if (again) throw st === 6 ? words(6, "data") : ended();
+            gone = true;
+            break;
+          }
+          if ((st && st !== 7) || b.length < 4) throw words(st, "data", n);
+          stuck = now > at ? 0 : stuck + 1;      // (7: it says where it stands, and it goes on from there)
+          if (stuck >= STUCK) throw ended();
+          next = now;
+          if (onProgress) onProgress(next, n);
+        }
+        if (gone) continue;
+        [st] = await slow(d, COMMIT);
+        if (st === 6 && resumed && !again) continue;
+        if (st === 7) {                          // (sent again, its first answer lost: the FM-1's sum says if it took it)
+          const [s2, b2] = await op(d, SUM);
+          if (!s2 && u32(b2, 0) === n && u32(b2, 4) === crc) return;
+        }
+        if (st) throw words(st, "commit", n);
+        return;
       }
-      if (lapsed) continue;
-      [st] = await op(d, COMMIT);
-      if (st) throw words(st, "commit");
-      return;
-    }
+    } finally { loading = false; }
   }
 
-  // the bank as it is on the other end (checked against its CRC-32 there); empty when it has none
+  // a read's status in words
+  function readWords(st) {
+    switch (st) {
+      case 1: case 2: return words(st);
+      case 3: return new LinkError("old", `${The} does not let its reels be read. Update BLOOM from the Install page.`);
+      case 4: return new LinkError("dropped", `The reels on ${the} changed while they were being read. Try again.`);
+      case 6: return new LinkError("flash", `${The} could not read its memory. Try again; if it happens again, switch it off and on.`);
+      default: return words(st);
+    }
+  }
+  const damaged = () => new LinkError("dropped", `Some bytes were damaged on the way from ${the}. Try again.`);
+
+  // the bank as it is on the other end, checked against its CRC-32 there; empty when it has none
   async function read(onProgress) {
     const d = await found();
     if (!d.size) return new Uint8Array(0);
-    return ask(() => d.c.read(d.i, onProgress));
+    let [st, b] = await op(d, SUM);
+    if (st) throw readWords(st);
+    const n = u32(b, 0), crc = u32(b, 4);
+    if (n > Math.max(d.room, bankRoom(true)))
+      throw new LinkError("odd", `${The} says its reels take ${fmt(n)} bytes, more than a bank of reels can: they were not read. Update BLOOM.`);
+    const data = new Uint8Array(n);
+    for (let at = 0; at < n;) {
+      [st, b] = await op(d, READ, [...p32(at), 0, 1]);   // (256 bytes a time)
+      if (st) throw readWords(st);
+      if (b.length <= 4) throw damaged();
+      if (u32(b, 0) === at) {
+        const k = Math.min(b.length - 4, n - at);
+        data.set(b.subarray(4, 4 + k), at);
+        at += k;
+      }
+      if (onProgress) onProgress(at, n);
+    }
+    if (crc32(data) !== crc) throw damaged();
+    return data;
   }
 
   async function clear() {
