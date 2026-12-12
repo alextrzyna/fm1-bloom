@@ -132,16 +132,67 @@ The closed hat stops the open one.
 
 ### TAPE
 
-Six reels of narration, cut by word. Each key from the lowest F is a word; hold it and the tape runs on from there.
+Six reels of narration, cut by word, and eight places for reels of your own. Each key from the lowest F is a slice (a
+word, on the films); hold it and the tape runs on from there.
 
-- **REEL:** STARS, SUMMER, POND, FRIENDS, EARTH, SPRING.
+- **REEL:** 0 to 5 are the films: STARS, SUMMER, POND, FRIENDS, EARTH, SPRING. 6 to 13 are your own reels, in the order
+  the page lists them. A place with no reel says EMPTY and is silent.
 - **TONE:** dull to clear.
 - **SPEED:** slower and lower, or faster and higher, by semitones.
 - **REVERSE:** play backwards.
 - **HOLD:** off, the tape runs while the key is held; on, it plays only the one word.
 - **WOW:** how much the whole instrument's sound wobbles, as on a worn machine.
 
-The words are in [SOURCES.md](../samples/SOURCES.md), with how to put in your own.
+The films' words are in [SOURCES.md](../samples/SOURCES.md).
+
+### Your own reels
+
+The tape can play sounds you bring: a word, a phrase, a noise. You make them on the [Reels page](../reels/) and
+load them onto the FM-1 over USB. The page makes the reels, shows what they will sound like and loads them. Nothing
+leaves your computer, except what you ask the Internet Archive for.
+
+**The tape is small, and that is part of the sound.** It holds 155,432 bytes of your reels. Recorded as the films are,
+that is about thirteen seconds. Worn down to a third of the rate and four bits, about a minute. For every reel you
+choose:
+
+- **Rate:** as the films (14.7 kHz, clear with the bright edge gone), half (7.4 kHz, a telephone) or a third (4.9 kHz,
+  through a wall). Half the rate takes half the tape for the same sound, a third takes a third.
+- **Depth:** 8 bits as the films, 6, 5, or 4 bits (grit in the quiet).
+
+The page shows how much of the tape is used, and plays each reel through the same code the FM-1 runs, so what you hear
+there is what the FM-1 plays. Lower and grainier is a sound in itself: it is also how more fits.
+
+**Making a reel.** Bring a sound by choosing a file, recording from the microphone, or finding one in the Internet
+Archive (only items marked public domain or CC0 are offered). Trim it by dragging its ends, cut it into slices
+(by silence, or by hand), name it (ten capitals or digits, which the FM-1's screen shows), and choose its wear. Each
+slice is a key on the FM-1, from the lowest F. You can keep up to eight reels.
+
+**The places.** Your reels are REEL 6 to 13, in the order the page lists them. Turn REEL past the films and the
+screen shows each reel's name. A place with no reel says EMPTY and plays nothing. A TAPE sound's REEL setting is what
+chooses them, so the sequencer's tape track and MIDI channels 5 and 6 (CC 16) play them too.
+
+**Loading.** Chrome or Edge, with the FM-1 connected by USB, and the sequencer stopped. Press Load onto the FM-1 on the page.
+
+- It is one bank, replaced whole. A load first clears the reels that are on the FM-1, then puts yours there. There is
+  no adding one reel to what is there: load them all again.
+- The screen says REELS CLEARED, then LOADING REELS with a bar, and then REELS LOADED and how many.
+- The FM-1 is quiet while it loads, and its keys, buttons and knobs are ignored.
+- If the load is interrupted (the cable is pulled, the page is closed), the FM-1 waits five seconds, says REELS LOAD
+  STOPPED and has none of your reels. Everything else is untouched: your projects, your sounds and the films. Load again.
+- It will not load while the sequencer plays. Stop it first; the reels already there are kept.
+
+The reels are kept in the FM-1's memory when it is switched off.
+
+**Clearing.** The page's Clear the FM-1's reels button empties all eight places (the screen says REELS CLEARED). The
+films stay. Read from the FM-1 brings the reels that are on it into the page. That is what the FM-1 plays, already
+worn: the page has no original to keep for them.
+
+**Keeping them.** The page keeps your reels in the browser, each with the sound it was made from, so you can change a
+rate or a depth later. Save to a file keeps them anywhere. Sound from the Internet Archive keeps its source: the page
+lists where each reel came from and gives you a list to copy for crediting.
+
+Every browser can make reels, try them in the page's emulator and save them. Only Chrome and Edge can load onto the
+FM-1 (they have Web MIDI).
 
 ## The sequencer
 

@@ -2,6 +2,18 @@
 
 ## Next (not released)
 
+- **Your own reels.** The tape has eight places for reels you make on the new Reels page: a sound from a file, the
+  microphone or the Internet Archive (public domain or CC0 only), trimmed, cut into slices by silence or by hand, and
+  worn as you choose: the films' rate, half or a third, and 8, 6, 5 or 4 bits. The page plays them through the
+  FM-1's own code, keeps them in the browser, saves them to a file and loads them onto the FM-1 over USB (Chrome or
+  Edge). The tape holds 155,432 bytes of them: about 13 seconds at the films' quality, up to about a minute at a third
+  of the rate and four bits.
+- **One bank, replaced whole.** A load clears the reels on the FM-1 (REELS CLEARED), is quiet while it runs
+  (LOADING REELS; keys are ignored), then says REELS LOADED and how many. An interrupted load leaves none (REELS LOAD
+  STOPPED after five seconds) and touches nothing else: projects, sounds and the films stay. It is refused while the
+  sequencer plays; the old reels are kept.
+- **REEL past the films** (6 and up) now names the eight places, 6 to 13, and 14 and up go round again. An empty place
+  says EMPTY and is silent. A device that never loads reels plays as before. (REEL 6 to 99 used to repeat the films.)
 - **Clearing a project asks first.** HOME and REC held for two seconds now says CLEAR PROJECT n? HOLD AGAIN, and
   only a second hold within eight seconds clears it. Leaving the demo with the same hold is as it was.
 - **0.5 and locks:** a project that 0.5 opens and saves again loses its locks (0.5 does not know them). Its steps
