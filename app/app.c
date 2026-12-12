@@ -1221,10 +1221,10 @@ static void sq_load(void)                    /* at the start: the project that w
 {
     uint32_t i, j;
     uint8_t set[2];
-    first_run = plat_store_size(OBJ_SET) < 0;            /* nothing of the sequencer's in the flash: the first run */
-    for (i = 0; i < SQ_PROJECTS; i++)
+    first_run = plat_store_size(OBJ_SET) <= 0;           /* nothing of the sequencer's in the flash: the first run */
+    for (i = 0; i < SQ_PROJECTS; i++)                    /* (an object of no length is none: a restore writes those) */
         for (j = 0; j <= SQ_PATS; j++)
-            if (plat_store_size(proj_obj(i, j)) >= 0)
+            if (plat_store_size(proj_obj(i, j)) > 0)
                 first_run = 0;
     first_played = first_end = demo_leave = 0;
     sq_read(plat_store_load(OBJ_SET, set, sizeof set) == (int)sizeof set && set[0] == 1u && set[1] < SQ_PROJECTS ? set[1] : 0u);
