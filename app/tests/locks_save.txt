@@ -101,3 +101,5 @@ release REC
 wait 100
 expect steps 0
 expect locks 1
+# the flash as this test leaves it (run_tests.sh: the reel windows still erased after it)
+flash_dump out:locks_save_end.flash

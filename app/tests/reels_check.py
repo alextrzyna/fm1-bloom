@@ -50,6 +50,22 @@ def banks(d):
     open(os.path.join(d, "reels2.bank"), "wb").write(two)
     open(os.path.join(d, "broken.bank"), "wb").write(reelbank.break_rule(two, "step"))
     open(os.path.join(d, "junk.bin"), "wb").write(bytes((i * 37 + 11) & 255 for i in range(3000)))
+    open(os.path.join(d, "full.bank"), "wb").write(full_bank())
+
+def full_bank():                              # the films, each as large as still fits, until the room is all but full:
+    reels = []                                # every window written to its last run (W2's ends at 0xFC000, W0's at 0x97000)
+    for n in range(6):
+        for rate, shift in ((1, 0), (1, 2), (2, 0), (2, 4), (3, 4)):
+            try:
+                bank = reelbank.build(reels + [reelbank.film_reel(n, rate, shift)])
+            except ValueError:
+                continue
+            reels.append(reelbank.film_reel(n, rate, shift))
+            break
+    bank = reelbank.build(reels)
+    last = max(a + n for a, n, _ in reelbank.RUNS() if a < len(bank))
+    assert len(bank) > ROOM - 64 and last == ROOM, (len(bank), ROOM)
+    return bank
 
 def frames(src, dst, d):
     out = []
@@ -125,9 +141,17 @@ def after(d):
     check(pk_g < 1e-4, "the same step, the bank deleted: silent (peak %.6f, under -80 dB)" % pk_g)
     x, y = open(os.path.join(d, "before.flash"), "rb").read(), open(os.path.join(d, "after.flash"), "rb").read()
     pairs = store_pairs()
-    keep = {0: "the sound bank", 2: "project 1's settings", 3: "its pattern A", 4: "B", 5: "C", 6: "D", 22: "E", 23: "F"}
-    same = [w for i, w in keep.items() if x[pairs[i]:pairs[i] + 0x2000] == y[pairs[i]:pairs[i] + 0x2000]]
-    check(len(same) == len(keep), "after every load, cut, refusal and delete, byte for byte as before: " + ", ".join(same))
+    # the script itself saves these between the two dumps, as any use would: which project is open (OBJ_SET, 7: it
+    # opens project 2, then 1) and project 2, whose tape track gets a sound and a step (its settings and patterns A-D,
+    # 8..12; E and F, OBJ_EXT + 2 and + 3, 25 and 26). Everything else outside the windows must not change
+    saved = [pairs[i] for i in (7, 8, 9, 10, 11, 12, 25, 26)]
+    used = [w for w in WINDOWS if w[0] != 0xDE000]   # (W3 is not the bank's: REEL_W3 0, so it counts as outside)
+    def ours(a):
+        return any(lo <= a < hi for lo, hi in used) or any(p <= a < p + 0x2000 for p in saved)
+    diff = [a for a in range(0, len(x), 0x1000) if not ours(a) and x[a:a + 0x1000] != y[a:a + 0x1000]]
+    check(len(x) == len(y) == 1 << 20 and not diff, "after every load, cut, refusal and delete, the whole flash outside "
+          "the windows as before, but the sectors the script saved (%d differ%s)" % (len(diff), (": " + " ".join(
+              "0x%05X" % a for a in diff[:8])) if diff else ""))
     check(any(b != 0xFF for b in x[pairs[3]:pairs[3] + 0x2000]) and any(b != 0xFF for b in x[pairs[0]:pairs[0] + 0x2000]),
           "(project 1's pattern A and the sound bank were saved before: there was something to keep)")
 
@@ -148,6 +172,10 @@ def serve(d):
     c.delete(0)
     f = ls()
     check(f and f[0]["size"] == 0, "rm: size 0 again")
+    full = open(os.path.join(d, "full.bank"), "rb").read()
+    c.write(0, full)
+    got = c.read(0)
+    check(got == full, "a bank all but filling the room (%d of %d bytes): put, and the same back" % (len(full), ROOM))
     c.link.p.stdin.write("quit\n")
     c.link.p.stdin.close()
     c.link.p.wait()

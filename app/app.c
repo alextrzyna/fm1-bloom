@@ -22,7 +22,7 @@ static float pool[RES_TOTAL] PLAT_POOL, room[FX_ROOM] PLAT_POOL, cho[FX_CHO] PLA
 static int16_t echo[FX_ECHO] PLAT_POOL;
 
 /* ------------------------------------------------------- main loop -> audio --- */
-enum { AEV_ON, AEV_OFF, AEV_PATCH, AEV_BYTE, AEV_ALLOFF, AEV_PRESS, AEV_FREEZE, AEV_PLAY, AEV_LEVEL, AEV_MIX };
+enum { AEV_ON, AEV_OFF, AEV_PATCH, AEV_BYTE, AEV_ALLOFF, AEV_PRESS, AEV_FREEZE, AEV_PLAY, AEV_LEVEL, AEV_MIX, AEV_NONE };
 typedef struct {
     uint8_t type, a;
     uint16_t b;
@@ -988,6 +988,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     while (ev_r != ev_w) {
         ev_t e = evq[ev_r];
         ev_r = (ev_r + 1u) % NEV;
+        if (e.type == AEV_NONE)                          /* (a note a reel load cut off: reel_drop_notes) */
+            continue;
         if (e.type == AEV_ON)
             key_on(e.a, e.b);
         else if (e.type == AEV_OFF)
@@ -3441,8 +3443,18 @@ static void reel_take(int on)                /* TAPE takes the bank in the flash
     reel_hush = reel_load ? 2u : 0u;
 }
 
+static void reel_drop_notes(void)            /* (silent) the notes and leans still on their way to the render: none */
+{
+    uint32_t i;
+    for (i = ev_r; i != ev_w; i = (i + 1u) % NEV)
+        if (evq[i].type == AEV_ON || evq[i].type == AEV_PRESS)
+            evq[i].type = AEV_NONE;          /* (their keys' notes were let go at the begin: no note-off would follow) */
+}
+
 static void reel_end(const char *a, const char *b)   /* no load now: the sound and the panel back, the screen drawn again */
 {
+    if (reel_load)
+        reel_drop_notes();
     reel_load = 0;
     reel_hush = 0;
     ui.rows |= 0x80u;                        /* (the sequencer's view, or the plate: all of it) */
@@ -3517,6 +3529,7 @@ int app_file_begin(uint32_t i, uint32_t size)
     tape_all_off();
     arp_n = 0;
     arp_sound = 255u;
+    reel_drop_notes();
     memset(room, 0, sizeof room);            /* (no tail picks up again when the load ends) */
     memset(echo, 0, sizeof echo);
     memset(cho, 0, sizeof cho);
@@ -3578,7 +3591,8 @@ int app_file_commit(uint32_t i, uint32_t size, uint32_t crc)
     (void)crc;                               /* (the platform's check of what came; the bank's own is TAPE's, in the flash) */
     if (i || !reel_load)
         return -1;
-    if (size < REEL_HEAD || reel_rd32(reel_head + 8) != size || plat_data_write(REEL_BASE, reel_head, REEL_HEAD)) {
+    if (size < REEL_HEAD || size != reel_size || reel_got != size || reel_rd32(reel_head + 8) != size ||
+        plat_data_write(REEL_BASE, reel_head, REEL_HEAD)) {
         reel_stop();                         /* (a file that is not one whole bank: none) */
         return -1;
     }

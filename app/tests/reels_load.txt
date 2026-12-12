@@ -98,6 +98,44 @@ wait 1500
 @resume reels2.bank 3
 expect loading 0
 expect reels 0
+# a key held when a load begins: its note let go over USB as well; a MIDI note during the load does nothing, then
+# or after; a delete while the load is under way ends it: no reels, and the keys sound again
+key w5 down 100
+wait 100
+expect voices >0
+out
+@put reels2.bank cut 2
+expect_out USB 80 32 00
+midi 90 3C 7F
+wait 100
+expect voices 0
+expect loading 1
+key w5 up
+wait 100
+@delete
+wait 100
+said REELS CLEARED
+expect loading 0
+expect reels 0
+expect voices 0
+midi 80 3C 00
+wait 1500
+key w6 down 100
+wait 100
+expect voices >0
+key w6 up
+wait 1500
+# a key pressed just as a load begins: its note, on its way to the render, does not sound when the load ends (its
+# release would send no note-off). The 4 ms: the main loop's pass has queued the note, the render has not taken it yet
+# (without the drop this fails: voices 1)
+key w6 down 100
+wait 4
+@put reels2.bank
+wait 20
+expect reels 2
+expect voices 0
+key w6 up
+wait 1500
 # a bank that breaks a rule of the format (its CRC right), and bytes that are no bank at all: refused at the commit,
 # no reels (whatever was there before)
 @put reels2.bank
@@ -113,6 +151,14 @@ expect loading 0
 wait 100
 expect reels 0
 expect loading 0
+# a bank all but filling the room: every window to its last run (W2's last sector, W0's); it holds after a power cycle
+@put full.bank
+wait 100
+said REELS LOADED 4
+reboot
+wait 2800
+expect reels 4
+@ls 155422
 # project 2's tape track plays REEL 6 from a step; the bank deleted under it, PLAY (once the first play's room has
 # died away): silence, its steps as they were
 @put reels2.bank

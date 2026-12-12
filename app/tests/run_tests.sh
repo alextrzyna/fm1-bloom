@@ -31,6 +31,8 @@ run() {
     tail -1 "$2/log.txt"
     if grep -q FAIL "$2/log.txt"; then grep FAIL "$2/log.txt"; exit 1; fi
 }
+rm -f build/host/demo/demo_end.flash build/host/locks/locks_save_end.flash build/host/locks/project_clear_end.flash \
+    build/host/migrate/migrate_end.flash             # (dumps the reel tests read at the end: never an earlier run's)
 # the first run (an empty flash: the demo, PRESS PLAY) has tests of its own; every other test starts as a device that
 # has been used (the flash the first of them leaves: the demo left, nothing else saved)
 run first_run build/host/first
@@ -84,12 +86,16 @@ run pagefollow build/host/pagefollow
 run demo build/host/demo
 # the reel bank over USB (app.h APP_FILES): the windows erased in the flash every test starts from; the platform's own
 # tool against the simulator; a script of the companion's frames (reels_check.py --frames), then its renders and dumps
-"$PY" tests/reels_check.py free build/host/used.flash
-sh tests/reels_serve.sh
+# (and as four of the tests that write the most leave it, demo, locks_save, project_clear and migrate: each test starts
+# from used.flash, so there is no one flash of the whole suite; these stand for it)
+"$PY" tests/reels_check.py free build/host/used.flash build/host/demo/demo_end.flash build/host/locks/locks_save_end.flash \
+    build/host/locks/project_clear_end.flash build/host/migrate/migrate_end.flash
 R=build/host/reels
+rm -rf $R                                            # (no render or dump of an earlier run read by mistake)
+sh tests/reels_serve.sh
 "$PY" tests/reels_check.py --frames tests/reels_load.txt $R/reels_load.txt $R
 build/host/bloom_host $R/reels_load.txt $R > $R/log.txt || true
 tail -1 $R/log.txt
-if grep -q FAIL $R/log.txt; then grep FAIL $R/log.txt; exit 1; fi
+if grep -q FAIL $R/log.txt || ! tail -1 $R/log.txt | grep -q "^host: .* simulated"; then grep FAIL $R/log.txt; echo "reels_load did not run to its end"; exit 1; fi
 "$PY" tests/reels_check.py free $R/before.flash
 "$PY" tests/reels_check.py check $R
