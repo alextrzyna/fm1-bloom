@@ -180,6 +180,10 @@ chooses them, so the sequencer's tape track and MIDI channels 5 and 6 (CC 16) pl
 - If the load is interrupted (the cable is pulled, the page is closed), the FM-1 waits five seconds, says REELS LOAD
   STOPPED and has none of your reels. Everything else is untouched: your projects, your sounds and the films. Load again.
 - It will not load while the sequencer plays. Stop it first; the reels already there are kept.
+- Reels are kept in flash that BLOOM does not otherwise use. Most of it is where M-VAVE's own firmware keeps its
+  presets and settings, and they are still there on an FM-1 that once ran it. A load of more than about 45,000 bytes
+  erases them. BLOOM never needs them. If you go back to M-VAVE's firmware, presets you made there may be gone, and
+  how it starts with that flash changed has not been tried.
 
 The reels are kept in the FM-1's memory when it is switched off.
 

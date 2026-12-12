@@ -831,7 +831,8 @@ function loadTo(where) {
     if (lk.asked[where]) return send(where, bytes, n);
     $("link-ask-text").textContent = `${cap(THE[where])} answered, with room for ${fmt(ROOM)} bytes of reels. While these ${reelWord(n)} load, ` +
       `${THE[where]} goes quiet and its keys do nothing for a moment, and the reels on it now are replaced by these. ` +
-      `If the load is cut off partway, it is left with none of your reels: load again.`;
+      `If the load is cut off partway, it is left with none of your reels: load again.` +
+      (where === "fm1" ? ` Reels use flash where M-VAVE's own firmware keeps its presets and settings: if you ever go back to it, presets you made there may be gone.` : "");
     lk.waiting = where;
     return "";
   });

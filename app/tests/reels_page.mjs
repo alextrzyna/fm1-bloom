@@ -504,6 +504,7 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   const ask = await txt(page, "#link-ask");
   check(/quiet/i.test(ask) && /replace/i.test(ask) && await page.locator("#link-ask").isVisible().catch(() => false),
         "before the first load: the FM-1 goes quiet while it loads, and the reels on it are replaced", ask.trim());
+  check(/M-VAVE's own firmware/.test(ask), "before the first load onto the FM-1: what it does to M-VAVE's own firmware's flash is said", ask.trim());
   check((await state(page)).room === 163624 && (await txt(page, "#meter-text")).includes(fmt(163624)),
         "the room is the FM-1's (163,624), on the meter too", await txt(page, "#meter-text"));
   await press(page, "#link-go");
