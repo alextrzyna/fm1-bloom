@@ -98,6 +98,16 @@ button.main, .btn.main { background: var(--accent); color: var(--on-accent); bor
 #clear-store { margin-top: .6rem; }
 .load { margin: 0 0 1rem; }
 #load-why { margin: .5rem 0 0; font-size: .9rem; color: var(--muted); }
+#load-why:empty, #link-status:empty, #link-alert:empty, #link-why:empty { display: none; }
+.load .ask { border: 1px solid var(--accent); border-radius: 10px; background: var(--tint); padding: .7rem .8rem .8rem; margin: .7rem 0 0; }
+.load .ask p { margin: 0 0 .6rem; }
+#link-progress { display: block; width: 100%; height: 8px; margin: .7rem 0 0; accent-color: var(--accent); }
+#link-status { margin: .6rem 0 0; border-left: 3px solid var(--teal); padding-left: .6rem; }
+#link-alert { margin: .6rem 0 0; color: var(--bad); font-weight: 600; border-left: 3px solid var(--bad); padding-left: .6rem; }
+.load .there { margin-top: .8rem; }
+.load .there button { font-size: .92rem; }
+button.plain { border: 0; background: none; padding: .2em 0; min-height: 0; color: var(--accent); text-decoration: underline; font-size: .9rem; margin-top: .4rem; }
+#link-why { margin: .5rem 0 0; }
 .tape.over #load-why { color: var(--ink); }
 .keep { border-top: 1px solid var(--rule); padding-top: .8rem; }
 .keep p { margin: .5rem 0 0; }
@@ -195,9 +205,25 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
       <ol id="reels" aria-label="The reels, in the order the FM-1's REEL knob finds them" aria-describedby="reels-why"></ol>
       <p id="reels-why" class="small">The numbers are REEL on the FM-1: 0 to 5 are the films, 6 to 13 the eight places for
         your reels, in this order.</p>
-      <div class="load">
-        <button type="button" class="main" id="load" disabled>Load onto the FM-1</button>
+      <div class="load" id="link">
+        <div class="row">
+          <button type="button" class="main" id="load" disabled>Load onto the FM-1</button>
+          <button type="button" id="try-emu" disabled>Try in the emulator</button>
+        </div>
         <p id="load-why"></p>
+        <p id="link-why" class="small"></p>
+        <div class="ask" id="link-ask" role="group" aria-labelledby="link-ask-text" hidden>
+          <p id="link-ask-text"></p>
+          <div class="row"><button type="button" class="main" id="link-go">Load them</button><button type="button" id="link-cancel">Not now</button></div>
+        </div>
+        <progress id="link-progress" max="1" value="0" aria-label="How much of the reels has gone" hidden></progress>
+        <p id="link-status" role="status"></p>
+        <p id="link-alert" role="alert"></p>
+        <div class="row there">
+          <button type="button" id="read">Read from the FM-1</button>
+          <button type="button" id="clear-fm1">Clear the FM-1's reels</button>
+        </div>
+        <button type="button" class="plain" id="link-other" hidden>Use the emulator for these instead</button>
       </div>
       <div class="keep">
         <div class="row">

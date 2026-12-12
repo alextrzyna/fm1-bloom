@@ -8,15 +8,21 @@
 // samples at its own rate, shaped, and its mu-law when a setting changes, and its size (bank.js reelSize) each time.
 // Slices are kept as times in the sound and become the bank's starts at the reel's rate.
 //
-// For the tests and the later parts (loading over USB, the archive): window.reelsPage = {addAudio(float32, sampleRate,
-// name) -> the reel's place, bank() -> the bank's bytes (null when there is nothing, or it does not fit, or a reel is
-// still being made), state(), render(frames, {reel, note, vel, bank}) -> the preview's samples at 44,117.6 Hz, level()
-// -> how loud the preview sounds now, loader: a function (bank bytes) the Load button calls, once there is one}.
-import { buildBank, reelSize, mulaw, autoSlices, bankRoom } from "./bank.js";
+// Loading (link.js): the bank onto an FM-1 over USB or into the emulator in another tab, read back from either, or
+// cleared. The room is the FM-1's once one has answered (a firmware may have more or less of it than this page's
+// 155,432); a reel read back keeps the FM-1's bytes as they are until a setting that makes its sound again changes.
+//
+// For the tests and the later parts (the archive): window.reelsPage = {addAudio(float32, sampleRate, name) -> the
+// reel's place, bank() -> the bank's bytes (null when there is nothing, or it does not fit, or a reel is still being
+// made), state(), render(frames, {reel, note, vel, bank}) -> the preview's samples at 44,117.6 Hz, level() -> how loud
+// the preview sounds now}.
+import { buildBank, reelSize, mulaw, linear, autoSlices, bankRoom, checkBank } from "./bank.js";
 import { decodeFile, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
 import { loadLibrary, saveLibrary, clearLibrary, toFile, fromFile } from "./store.js";
+import { link, LinkError, emuHere, hasMidi } from "./link.js";
 
-const ROOM = bankRoom(false), HEAD = 720, MOST_REELS = 8, MOST_SLICES = 16;
+const HEAD = 720, MOST_REELS = 8, MOST_SLICES = 16;
+let ROOM = bankRoom(false), W3 = false;          // the tape's room: this page's, or the FM-1's once one answers
 const KEYS = "awsedftgyhujkolp";                 // a piano's keys on a computer's: a semitone, a slice
 const FIRST_NOTE = 36, TP_ONESHOT = 9;           // (dsp/tape.h)
 const BITS = { 0: 8, 2: 6, 3: 5, 4: 4 }, RATE_WORD = { 1: "film rate", 2: "half rate", 3: "third rate" };
@@ -92,12 +98,24 @@ function silenceCuts(r) {
   return autoSlices(r.film, FILM_RATE, MOST_SLICES).slice(1).map((c) => r.t0 + c / FILM_RATE);
 }
 
-// rate, gain, normalise or fades changed: the reel's samples, its mu-law, its starts, its size
+// rate, gain, normalise or fades changed: the reel's samples, its mu-law, its starts, its size. A reel read from the
+// FM-1 has its bytes from there as long as nothing that makes them again has changed (or has been put back)
 function derive(r) {
   if (r.making) return;                          // (remake derives it when its new samples come)
-  r.x = shape(toReelRate(r.film, r.rate), reelRate(r), r);
-  r.mu = mulaw(r.x);
+  if (r.asRead && soundKey(r) === r.asRead.key) r.mu = r.asRead.mu;
+  else r.mu = mulaw(shape(toReelRate(r.film, r.rate), reelRate(r), r));
   restart(r);
+}
+const soundKey = (r) => JSON.stringify([r.t0, r.t1, r.gain, r.normalise, r.fadeIn, r.fadeOut, r.rate]);
+
+// a reel of the bank read back (bank.js checkBank's slot): its sound is its mu-law decoded, at its own rate, with
+// nothing done to it; its cuts are its starts
+function fromBank(k) {
+  const rate = FILM_RATE / k.rate, pcm = linear(k.mulaw);
+  const r = newReel({ pcm, rate }, cleanName(k.name).trim(), { t0: 0, t1: pcm.length / rate, gain: 0, normalise: false, fadeIn: 0,
+    fadeOut: 0, rate: k.rate, shift: k.shift, cuts: k.slices.slice(1).map((s) => s / rate), auto: false });
+  r.asRead = { mu: k.mulaw, key: soundKey(r) };
+  return r;
 }
 function restart(r) {                            // the cuts as the bank's starts: rising, inside the reel, 16 at most
   if (r.making) return;                          // (not the new trim's starts on the old trim's samples: remake does it)
@@ -114,15 +132,16 @@ function restart(r) {                            // the cuts as the bank's start
 
 // the bank of every reel made so far, what it uses of the room, and by how much it is over; what the preview plays
 // (the whole bank, or over the limit the chosen reel alone in its place)
+// (the preview's TAPE knows only this page's windows, not W3: with W3 it hears the same reels laid out without it)
 function layout() {
   const slots = reels.map((r, i) => (r.mu ? bankReel(r, i) : null));
   built = null; over = 0;
-  try { built = buildBank(slots); used = built.length; }
-  catch (e) { if (e.tooBigBy === undefined) throw e; over = e.tooBigBy; used = ROOM + over; }
-  let pv = built;
-  if (!pv && reels[sel] && reels[sel].mu) {
-    try { pv = buildBank(reels.map((r, i) => (i === sel ? slots[i] : null))); } catch (e) { pv = null; }
-  }
+  try { built = buildBank(slots, W3); used = built.length; }
+  catch (e) { if (e.tooBigBy === undefined) throw e; over = e.tooBigBy; used = bankRoom(W3) + over; }
+  if (used > ROOM) { over = used - ROOM; built = null; }   // (an FM-1 with less room than its windows: the bank to its end)
+  const heardAs = (s) => { try { return buildBank(s); } catch (e) { return null; } };
+  let pv = built && W3 ? heardAs(slots) : built;
+  if (!pv && reels[sel] && reels[sel].mu) pv = heardAs(reels.map((r, i) => (i === sel ? slots[i] : null)));
   return pv;
 }
 const made = (r) => !!r.mu && !r.making;          // (while it is made again its samples are the old trim's)
@@ -163,6 +182,7 @@ function drawMeter() {
   const end = document.createElement("div");
   end.className = "end"; end.style.left = `calc(${pc(ROOM)} - 2px)`;
   if (over) m.append(end);
+  m.setAttribute("aria-valuemax", String(ROOM));
   m.setAttribute("aria-valuenow", String(Math.min(used, ROOM)));
   m.setAttribute("aria-valuetext", over ? `over by ${fmt(over)} bytes` : `${fmt(used)} of ${fmt(ROOM)} bytes`);
   $("tape").classList.toggle("over", over > 0);
@@ -206,13 +226,14 @@ function drawList() {
 }
 
 function drawLoad() {
-  const b = $("load"), why = $("load-why");
-  b.disabled = over > 0 || !allMade();
+  const why = $("load-why"), none = over > 0 || !allMade();
+  $("load").disabled = none || lk.busy || !hasMidi();
+  $("try-emu").disabled = none || lk.busy;
   if (!reels.length) why.textContent = "Bring a sound first.";
   else if (over) why.textContent = `Over the end of the tape by ${fmt(over)} bytes: it loads once it fits.`;
   else if (!allMade()) why.textContent = "A reel is still being made…";
-  else why.textContent = window.reelsPage.loader ? "" : "Loading onto the FM-1 over USB comes in a later version of this page. Your reels are kept here meanwhile.";
-  if (!window.reelsPage.loader) b.disabled = true;
+  else why.textContent = "";
+  drawLink();
 }
 
 // ---- the reel being worked on ------------------------------------------------------------------------------------
@@ -707,7 +728,139 @@ function keepControls() {
     try { await clearLibrary(); $("clear-store").hidden = true; restoring = false; say("", "Cleared. New reels are kept from now on."); if (reels.length) changed(); }
     catch (e) { say(`It could not be cleared (${e.message}).`); }
   });
-  $("load").addEventListener("click", () => { const b = window.reelsPage.bank(); if (b && window.reelsPage.loader) window.reelsPage.loader(b); });
+}
+
+// ---- the FM-1 and the emulator -----------------------------------------------------------------------------------
+
+// target: where Read and Clear go (the FM-1, or the emulator once the reels went there); found: the port of the BLOOM
+// that answered last; asked: the person was told, this visit, what a load does; waiting: a load that waits for them
+const lk = { busy: false, target: hasMidi() ? "fm1" : "emu", found: null, asked: false, links: {}, waiting: null };
+const THE = { fm1: "the FM-1", emu: "the emulator" }, ONTO = { fm1: "onto the FM-1", emu: "into the emulator" };
+const linkTo = (where) => (lk.links[where] ||= link(where));
+const reelWord = (n) => `${n} reel${n === 1 ? "" : "s"}`;
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+function drawLink() {
+  const fm1 = lk.target === "fm1";
+  $("read").textContent = fm1 ? "Read from the FM-1" : "Read from the emulator";
+  $("clear-fm1").textContent = fm1 ? "Clear the FM-1's reels" : "Clear the emulator's reels";
+  $("read").disabled = $("clear-fm1").disabled = lk.busy || (fm1 && !hasMidi());
+  $("link-other").hidden = !hasMidi();
+  $("link-other").disabled = lk.busy;
+  $("link-other").textContent = fm1 ? "Use the emulator for these instead" : "Use the FM-1 for these instead";
+  $("link-why").textContent = hasMidi() ? "" : "This browser cannot reach an FM-1 over USB: Chrome and Edge can. The emulator and Save to a file work here.";
+}
+function linkSay(status, alert = "") { $("link-status").textContent = status; $("link-alert").textContent = alert; }
+function progress(at, n) { const p = $("link-progress"); p.hidden = false; p.value = n ? at / n : 0; }
+
+// one thing at a time on the link, the buttons off meanwhile: what it says when done, or a LinkError's words
+async function linkRun(fn) {
+  if (lk.busy) return;
+  lk.busy = true; lk.waiting = null; $("link-ask").hidden = true; linkSay(""); drawLoad();
+  try { const said = await fn(); if (typeof said === "string") linkSay(said); }
+  catch (e) { linkSay("", e instanceof LinkError ? e.message : `Something went wrong on the way (${e.message}). Try again.`); }
+  finally { lk.busy = false; $("link-progress").hidden = true; drawLoad(); }
+  if (lk.waiting) { $("link-ask").hidden = false; $("link-go").focus(); }
+}
+
+// the room an FM-1 has: the meter's and the bank's from now on (W3 only when it is exactly what W3 gives; never
+// more than the windows this page knows)
+function adoptRoom(room) {
+  const w3 = room === bankRoom(true), r = Math.min(room, bankRoom(w3));
+  if (r === ROOM && w3 === W3) return;
+  ROOM = r; W3 = w3;
+  update(false);
+}
+
+// BLOOM there, its room taken: {name, room, size}; null when nothing answers
+async function reach(where) {
+  linkSay(`Looking for ${THE[where]}…`);
+  const f = await linkTo(where).find();
+  if (f) { lk.found = f.name; lk.target = where; adoptRoom(f.room); }
+  return f;
+}
+
+// Load (onto the FM-1) or Try in the emulator: found first (the meter takes its room), told what a load does the
+// first time this visit, then sent. With no emulator running one is opened in a new tab, and waited for
+function loadTo(where) {
+  if (lk.busy || !window.reelsPage.bank()) return;
+  let opened = null;
+  if (where === "emu" && !emuHere()) {
+    opened = window.open("../emu/", "bloom-emu");  // (now, while the click lets a page open one)
+    if (!opened) return linkSay("", "Open the emulator in another tab of this site (Emulator, at the top), switch it on, then press Try in the emulator again.");
+  }
+  linkRun(async () => {
+    let f = await reach(where);
+    for (const t0 = Date.now(); !f && opened && Date.now() - t0 < 120000;) {
+      linkSay("The emulator opened in a new tab. Switch it on there: the reels go in as soon as it is on.");
+      await new Promise((ok) => setTimeout(ok, 1000));
+      if (emuHere()) f = await reach(where);
+    }
+    if (!f) throw linkTo(where).missing();
+    const bytes = window.reelsPage.bank(), n = reels.length;
+    if (!bytes) throw new LinkError("big", `${cap(THE[where])} holds ${fmt(ROOM)} bytes of reels, and these take more: wear them more, trim them, or take one off.`);
+    if (lk.asked) return send(where, bytes, n);
+    $("link-ask-text").textContent = `${cap(THE[where])} answered, with room for ${fmt(ROOM)} bytes of reels. While these ${reelWord(n)} load, ` +
+      `${THE[where]} goes quiet and its keys do nothing for a moment, and the reels on it now are replaced by these.`;
+    lk.waiting = where;
+    return "";
+  });
+}
+async function send(where, bytes, n) {
+  lk.asked = true;
+  linkSay(`Loading ${reelWord(n)} ${ONTO[where]}… It stays quiet until they are in.`);
+  progress(0, bytes.length);
+  await linkTo(where).load(bytes, progress);
+  return `Loaded ${reelWord(n)} ${ONTO[where]}: REEL ${n > 1 ? `6 to ${5 + n}` : "6"} on its tape track.`;
+}
+
+// Read: the bank there, checked as TAPE checks it, its reels in place of the library's (asked first)
+function readBack() {
+  const where = lk.target, the = THE[where];
+  linkRun(async () => {
+    const f = await reach(where);
+    if (!f) throw linkTo(where).missing();
+    if (!f.size) return `${cap(the)} has no reels of yours on it.`;
+    linkSay(`Reading the reels from ${the}…`);
+    const bytes = await linkTo(where).read(progress);
+    let slots;
+    try { slots = checkBank(bytes, W3).filter(Boolean); }
+    catch (e) { throw new LinkError("damaged", `The reels on ${the} are damaged, so nothing was taken from them. Load your reels onto it again.`); }
+    if (!slots.length) return `${cap(the)} has no reels of yours on it.`;
+    if (reels.length && !confirm(`Put the ${reelWord(slots.length)} from ${the} in place of the ${reelWord(reels.length)} here? Save these to a file first to keep them.`))
+      return "Nothing changed.";
+    reels = slots.map(fromBank);
+    sel = 0;
+    update();
+    reels.forEach(remake);
+    return `Read ${reelWord(slots.length)} from ${the}. Their sound is ${the}'s copy, worn as it is there; the sound they were made from is not on it.`;
+  });
+}
+
+function clearThere() {
+  const where = lk.target, the = THE[where];
+  if (lk.busy || !confirm(`Clear the reels on ${the}? REEL 6 to 13 are silent there until reels are loaded again. The reels here stay.`)) return;
+  linkRun(async () => {
+    if (!(await reach(where))) throw linkTo(where).missing();
+    linkSay(`Clearing the reels on ${the}…`);
+    await linkTo(where).clear();
+    return `Cleared: ${the} has no reels of yours now.`;
+  });
+}
+
+function linkControls() {
+  $("load").addEventListener("click", () => loadTo("fm1"));
+  $("try-emu").addEventListener("click", () => loadTo("emu"));
+  $("link-go").addEventListener("click", () => {
+    const where = lk.waiting, bytes = window.reelsPage.bank();
+    $("link-ask").hidden = true;
+    lk.waiting = null;
+    if (where && bytes) linkRun(() => send(where, bytes, reels.length));
+  });
+  $("link-cancel").addEventListener("click", () => { lk.waiting = null; $("link-ask").hidden = true; linkSay("Nothing was sent."); });
+  $("read").addEventListener("click", readBack);
+  $("clear-fm1").addEventListener("click", clearThere);
+  $("link-other").addEventListener("click", () => { lk.target = lk.target === "fm1" ? "emu" : "fm1"; linkSay(""); drawLink(); });
 }
 
 // ---- the start ---------------------------------------------------------------------------------------------------
@@ -719,11 +872,12 @@ window.reelsPage = {
     reels: reels.map((r, i) => ({ name: nameOf(r, i), rate: r.rate, shift: r.shift, bits: BITS[r.shift], seconds: seconds(r),
                                   samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: made(r),
                                   t0: r.t0, t1: r.t1, cuts: r.cuts.slice() })),
-    selected: sel, used, room: ROOM, over, ready: reels.every(made), saved, preview: pv.status }),
-  render, level, loader: null,
+    selected: sel, used, room: ROOM, over, ready: reels.every(made), saved, preview: pv.status,
+    link: { busy: lk.busy, target: lk.target, found: lk.found } }),
+  render, level,
 };
 
-bringControls(); editorControls(); trimControls(); waveControls(); keyControls(); keepControls();
+bringControls(); editorControls(); trimControls(); waveControls(); keyControls(); keepControls(); linkControls();
 update(false);
 loadPreview();
 try {

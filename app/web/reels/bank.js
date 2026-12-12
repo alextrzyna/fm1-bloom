@@ -141,6 +141,11 @@ export function mulaw(x) {
   return out;
 }
 
+// and back: mu-law bytes -> samples in +-1 (each step's own value, as TAPE plays it, over the same 32,124)
+export function linear(mu) {
+  return Float32Array.from(mu, (b) => LIN[ORDER[b]] / 32124);
+}
+
 // where the sound starts again after a pause (tools/reelbank.py's _auto_slices): the starts in samples, the first 0,
 // the closest two joined while there are more than `most`
 export function autoSlices(x, rate, most = 16) {

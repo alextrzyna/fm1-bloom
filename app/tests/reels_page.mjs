@@ -2,15 +2,20 @@
 // The Reels page (web/reels/) driven as a person would (Playwright): a sound brought, sliced by silence, a cut dragged,
 // its wear changed, the tape over its end, the preview against the host's render of the same bank, the library kept
 // across a reload, sounds too long, too fine or not sound at all, the microphone (a fake one, only with REELS_MIC=1:
-// the computer may ask for the microphone even so), and screenshots.
-//   sh tests/reels_page.sh PLAYWRIGHT_DIR SHOTS_DIR   (serves web/reels/ and the fonts, and runs this), or by hand:
+// the computer may ask for the microphone even so), loading: onto an FM-1 that is simulated here behind a fake Web
+// MIDI, and into the firmware's emulator in a second tab; and screenshots.
+//   sh tests/reels_page.sh PLAYWRIGHT_DIR SHOTS_DIR   (serves web/reels/, the emulator, the companion's client and the
+//   fonts, and runs this), or by hand:
 //   node reels_page.mjs http://127.0.0.1:PORT/reels/ SHOTS_DIR BANK F32 WORK
 // BANK, F32: build/host/bank_f0.bank and build/host/tape_bank_render.f32 (tests/run_tests.sh makes them); WORK: a
-// folder for the sound files it makes (one is 38 MB).
+// folder for the sound files it makes (one is 38 MB). The emulator is at ../emu/ beside the page.
+// Never a real FM-1: every page here gets a navigator.requestMIDIAccess of the test's own before it loads (one that
+// refuses, one with no ports, or the simulated FM-1, fakeFm1 below), or none at all.
 import { chromium } from "playwright";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
 const [URL, SHOTS, BANK, F32, WORK] = process.argv.slice(2);
+const EMU = new globalThis.URL("../emu/", URL).href;
 mkdirSync(SHOTS, { recursive: true }); mkdirSync(WORK, { recursive: true });
 let fails = 0;
 const check = (ok, what, detail = "") => { if (!ok) fails++; console.log((ok ? "ok   " : "FAIL ") + what + (detail ? "  (" + detail + ")" : "")); };
@@ -36,9 +41,99 @@ const long30 = wav("thirty.wav", 44100, 1, 30, (t) => (t % 2 < 1.6 ? 0.6 * noise
 const silent40 = wav("silent40.wav", 8000, 1, 40 * 60, null);
 const hifi = wav("hifi.wav", 96000, 2, 2, (t, c) => 0.4 * Math.sin(2 * Math.PI * (c ? 440 : 660) * t) * ramp(t, 0.1, 1.9));
 
+// ---------------------------------------------------------------- Web MIDI as the test has it
+// The page's Web MIDI, put in before any of its scripts: midi "refuse" (the browser said no), "none" (no Web MIDI, as
+// Firefox or Safari may be), "empty" (allowed, no ports), or "fm1" (a simulated BLOOM FM-1, fakeFm1). Runs in the page.
+function fakeMidi({ midi, room, ms }) {
+  if (ms) window.reelsLinkMs = ms;               // (link.js: a shorter wait for an answer, so a pulled cable takes less time)
+  if (midi === "none") { delete Navigator.prototype.requestMIDIAccess; return; }
+  const set = (f) => Object.defineProperty(Navigator.prototype, "requestMIDIAccess", { configurable: true, writable: true, value: f });
+  if (midi === "refuse") return set(() => Promise.reject(new DOMException("not in this test", "SecurityError")));
+  const access = { inputs: new Map(), outputs: new Map(), sysexEnabled: true, onstatechange: null, addEventListener() {}, removeEventListener() {} };
+  set(() => { window.fm1Asked = (window.fm1Asked || 0) + 1; return Promise.resolve(access); });
+  if (midi !== "fm1") return;
+  // a BLOOM FM-1 as the companion's files see it (docs/COMPANION.md 0x60, 0x61; app.c's file 0): one file, "reels".
+  // dev: what the test reads and changes: busy (the sequencer plays), refuse (the bank refused at commit), dropAfter
+  // (that many data frames, then nothing answered: the cable pulled; the load ends lapseMs later, as the FM-1's does
+  // after five seconds, but the platform's write stays open to be resumed), deaf (nothing answered), slowMs.
+  const dev = window.fm1 = { room, bank: new Uint8Array(0), busy: false, refuse: false, dropAfter: -1, lapseMs: 100, deaf: false,
+    slowMs: 0, loading: false, frames: 0, begins: 0, fresh: 0, statuses: [] };
+  const pack7 = (d) => { const o = []; let a = 0, n = 0; for (const b of d) { a |= b << n; n += 8; while (n >= 7) { o.push(a & 127); a >>= 7; n -= 7; } } if (n) o.push(a & 127); return o; };
+  const unpack7 = (s) => { const o = []; let a = 0, n = 0; for (const b of s) { a |= (b & 127) << n; n += 7; while (n >= 8) { o.push(a & 255); a >>= 8; n -= 8; } } return Uint8Array.from(o); };
+  const frame = (cmd, body) => { let s = 0; for (const b of body) s += b; const n = body.length; return Uint8Array.from([0xf0, ...pack7([0, 0x59, cmd, n & 255, n >> 8 & 255, n >> 16 & 255, ...body, ~s & 255]), 0xf7]); };
+  const T = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (b) => { let c = ~0 >>> 0; for (const x of b) c = T[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
+  const p32 = (v) => [v & 255, v >> 8 & 255, v >> 16 & 255, v >>> 24 & 255], u32 = (b, o) => (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+  const text = (s) => [...s].map((c) => c.charCodeAt(0)).concat(0);
+  const heard = new Set();
+  const input = { id: "fake-in", name: "BLOOM FM-1", type: "input", state: "connected", connection: "open", onmidimessage: null,
+    open: () => Promise.resolve(input), close: () => Promise.resolve(input),
+    addEventListener: (t, f) => t === "midimessage" && heard.add(f), removeEventListener: (t, f) => heard.delete(f) };
+  const answer = (cmd, body) => setTimeout(() => { const e = { data: frame(cmd, body) }; input.onmidimessage?.(e); for (const f of [...heard]) f(e); }, dev.slowMs);
+  const cw = { on: false, size: 0, crc: 0, next: 0 };
+  let buf = null;
+  function take(msg) {
+    if (dev.deaf || msg[0] !== 0xf0 || msg[msg.length - 1] !== 0xf7) return;
+    const u = unpack7(msg.subarray(1, msg.length - 1));
+    if (u.length < 7 || u[0] !== 0 || u[1] !== 0x59) return;
+    const cmd = u[2], b = u.subarray(6, 6 + (u[3] | u[4] << 8 | u[5] << 16));
+    if (cmd === 0x60)
+      return answer(0x60, [3, ...p32(0x23), 0, 1, 0, 2, 1, 0, 0, 0, ...text("FM-1_256600"), ...text("BLOOM"), ...text("0.7"), 0,
+        0, 0, 0, 0, 0, 0, 0, 2, 0x61, 1, 0x62, 0]);
+    if (cmd !== 0x61) return;
+    const op = b[0], i = b[1] | b[2] << 8, st = (s, ...rest) => { dev.statuses.push(op + ":" + s); answer(0x61, [op, s, i & 255, i >> 8, ...rest]); };
+    if (i !== 0) return st(2, ...(op === 0 ? [1, 0] : []));
+    if (op === 0) return st(0, 1, 0, 4, 7, ...p32(dev.bank.length), ...p32(dev.room), ...text("reels"));
+    if (op === 1) { const off = u32(b, 3), n = Math.min(b[7] | b[8] << 8, 256, dev.bank.length - off); return st(0, ...p32(off), ...dev.bank.subarray(off, off + n)); }
+    if (op === 2) return st(0, ...p32(dev.bank.length), ...p32(crc32(dev.bank)));
+    if (op === 3) {
+      const size = u32(b, 3), crc = u32(b, 7);
+      if (size > dev.room) return st(4);
+      if (dev.busy) return st(1);
+      dev.begins++;
+      if (!(cw.on && cw.size === size && cw.crc === crc)) {        // (the same again: it resumes where it stands)
+        Object.assign(cw, { on: true, size, crc, next: 0 });
+        buf = new Uint8Array(size); dev.bank = new Uint8Array(0); dev.loading = true; dev.frames = 0; dev.fresh++;
+      }
+      return st(0, ...p32(cw.next));
+    }
+    if (op === 4) {
+      const off = u32(b, 3), d = b.subarray(7);
+      if (!cw.on || off > cw.next) return st(7, ...p32(cw.on ? cw.next : 0));
+      if (dev.dropAfter >= 0 && ++dev.frames > dev.dropAfter) {   // the cable pulled: nothing more heard, the load lapses
+        dev.dropAfter = -1; dev.deaf = true;
+        setTimeout(() => { dev.loading = false; }, dev.lapseMs);
+        return;
+      }
+      const skip = cw.next - off;
+      if (d.length > skip) {
+        if (dev.busy) return st(1, ...p32(cw.next));
+        if (!dev.loading) { cw.on = false; return st(6, ...p32(0)); }   // (the FM-1 ended that load: nothing to write it to)
+        buf.set(d.subarray(skip), cw.next); cw.next += d.length - skip;
+      }
+      return st(0, ...p32(cw.next));
+    }
+    if (op === 5) {
+      if (!cw.on || cw.next !== cw.size) return st(7);
+      if (dev.busy) return st(1);
+      cw.on = false; dev.loading = false;
+      const s = crc32(buf) !== cw.crc ? 5 : dev.refuse ? 6 : 0;
+      dev.bank = s ? new Uint8Array(0) : buf;
+      return st(s, ...p32(cw.size), ...p32(cw.crc));
+    }
+    if (op === 6) { if (dev.busy) return st(1); cw.on = false; dev.loading = false; dev.bank = new Uint8Array(0); return st(0); }
+    return st(9);
+  }
+  const output = { id: "fake-out", name: "BLOOM FM-1", type: "output", state: "connected", connection: "open",
+    open: () => Promise.resolve(output), close: () => Promise.resolve(output), send: (d) => take(Uint8Array.from(d)) };
+  access.inputs.set(input.id, input);
+  access.outputs.set(output.id, output);
+}
+
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
-async function open(width = 1280, height = 1000) {
+async function open(width = 1280, height = 1000, midi = { midi: "refuse" }) {
   const ctx = await browser.newContext({ viewport: { width, height } });
+  await ctx.addInitScript(fakeMidi, midi);
   const page = await ctx.newPage(), errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -152,7 +247,7 @@ const rms = (a) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
   await page.setInputFiles("#file", three);
   await settle(page, 2);
   await page.screenshot({ path: `${SHOTS}/session-two.png`, fullPage: true });
-  check((await page.locator("#load").isDisabled()) && !(await state(page)).over, "two reels that fit");
+  check(!(await page.locator("#load").isDisabled()) && !(await state(page)).over, "two reels that fit: Load is offered");
 
   // a second, 30 s file: over the end, and by how much
   await page.setInputFiles("#file", long30);
@@ -308,6 +403,7 @@ for (const [what, value] of [
 if (process.env.REELS_MIC === "1") {
   const mic = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
   const ctx = await mic.newContext({ viewport: { width: 1280, height: 1000 }, permissions: ["microphone"] });
+  await ctx.addInitScript(fakeMidi, { midi: "refuse" });
   const page = await ctx.newPage(), errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(URL);
@@ -321,6 +417,271 @@ if (process.env.REELS_MIC === "1") {
   check(s.reels.length === 1 && s.reels[0].seconds > 0.8 && s.reels[0].name.startsWith("VOICE") && errors.length === 0,
         "a recording from the (fake) microphone becomes a reel", `${counting}; ${s.reels.map((r) => r.name + " " + r.seconds.toFixed(2) + " s").join(", ")} ${errors.join(" | ")}`);
   await mic.close();
+}
+
+// ---------------------------------------------------------------- loading: the FM-1 (simulated) and the emulator
+const txt = (page, sel) => page.evaluate((sel) => document.querySelector(sel)?.textContent ?? "", sel);   // ("" when it is not there)
+const words = async (page) => `${await txt(page, "#link-status")} | ${await txt(page, "#link-alert")}`;
+const linkDone = (page, ms = 20000) => page.waitForFunction(() => { const l = window.reelsPage.state().link; return l && !l.busy; }, null, { timeout: ms }).catch(() => {});
+const press = (page, sel) => page.click(sel, { timeout: 5000 }).catch(() => {});   // (a button not there: its check fails, the rest runs)
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+async function twoReels(page) {                   // HELLO (three words, so three slices) and DRONE LOW
+  await page.evaluate(async () => {
+    const make = (sec, f) => Float32Array.from({ length: Math.round(48000 * sec) }, (_, i) => f(i / 48000));
+    const word = (t, a, b) => (t > a && t < b ? Math.sin(Math.PI * (t - a) / (b - a)) : 0);
+    await window.reelsPage.addAudio(make(1.6, (t) => [0.1, 0.6, 1.1].reduce((s, a) => s + word(t, a, a + 0.3), 0) * Math.sin(2 * Math.PI * 220 * t * (1 + 0.3 * t))), 48000, "hello.wav");
+    await window.reelsPage.addAudio(make(1.2, (t) => word(t, 0.05, 1.15) * Math.sin(2 * Math.PI * 110 * t)), 48000, "drone-low.wav");
+  });
+  await settle(page, 2);
+}
+const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, samples: r.samples, bytes: r.bytes, rate: r.rate, shift: r.shift }));
+
+// the simulated FM-1, a firmware whose room is 163,624 (W3 free)
+{
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "fm1", room: 163624, ms: 300 });
+  page.on("dialog", (d) => d.accept());
+  await twoReels(page);
+  const fm1 = (f) => page.evaluate(f);
+  check(await fm1(() => !window.fm1Asked), "nothing asks for MIDI until a button is pressed");
+  await press(page, "#load");
+  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
+  const ask = await txt(page, "#link-ask");
+  check(/quiet/i.test(ask) && /replace/i.test(ask) && await page.locator("#link-ask").isVisible().catch(() => false),
+        "before the first load: the FM-1 goes quiet while it loads, and the reels on it are replaced", ask.trim());
+  check((await state(page)).room === 163624 && (await txt(page, "#meter-text")).includes(fmt(163624)),
+        "the room is the FM-1's (163,624), on the meter too", await txt(page, "#meter-text"));
+  await press(page, "#link-go");
+  await linkDone(page);
+  let got = await page.evaluate(async () => {
+    const { checkBank } = await import("./bank.js"), b = window.reelsPage.bank();
+    let slots = -1;
+    try { slots = checkBank(b, true).filter(Boolean).length; } catch (e) { slots = e.message; }
+    return { dev: Array.from(window.fm1.bank), page: Array.from(b), slots };
+  });
+  check(got.dev.length > 0 && same(got.dev, got.page) && got.slots === 2 && /Loaded 2 reels/.test(await words(page)),
+        "Load: the FM-1 has the page's bank byte for byte (laid out for W3), and the page says so", `${got.dev.length} B; ${got.slots}; ${await words(page)}`);
+  const loaded = got.page;
+  await press(page, "#load");
+  await linkDone(page);
+  check(!(await page.locator("#link-ask").isVisible()) && await fm1(() => window.fm1.fresh) === 2 && /Loaded 2 reels/.test(await words(page)),
+        "a second load in the session goes without asking again", await words(page));
+
+  await fm1(() => { window.fm1.busy = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/stop the FM-1 first/.test(await txt(page, "#link-alert")), "while it plays: stop the FM-1 first", await words(page));
+  await fm1(() => { window.fm1.busy = false; window.fm1.refuse = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/refused/.test(await txt(page, "#link-alert")), "a bank the FM-1 refuses: said in words", await words(page));
+  await fm1(() => { window.fm1.refuse = false; window.fm1.dropAfter = 3; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/try again/i.test(await txt(page, "#link-alert")), "the cable pulled during a load: the link dropped, try again", await words(page));
+  await page.waitForTimeout(300);                 // (the FM-1 has ended the load by now; the platform still offers to resume it)
+  const n0 = await fm1(() => [window.fm1.begins, window.fm1.fresh, window.fm1.statuses.length]);
+  await fm1(() => { window.fm1.deaf = false; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), begins: window.fm1.begins, fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
+  check(same(got.dev, loaded) && got.begins - n0[0] === 2 && got.fresh - n0[1] === 1 && got.st.slice(n0[2]).includes("4:6") && /Loaded 2 reels/.test(await words(page)),
+        "pressed again: the write resumed, the FM-1 refused it (it had ended that load), so it began afresh and loaded",
+        `begins +${got.begins - n0[0]}, fresh +${got.fresh - n0[1]}, ${got.st.slice(n0[2], n0[2] + 4).join(" ")}; ${await words(page)}`);
+
+  await fm1(() => { window.fm1.slowMs = 6; });
+  await press(page, "#load");
+  const mid = await page.waitForFunction(() => { const p = document.getElementById("link-progress"); return !p.hidden && p.value > 0.1 && p.value < 0.9 ? p.value : false; },
+    null, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => null);
+  check(mid !== null && /Loading/.test(await txt(page, "#link-status")), "a load shows how far it has come", `${mid}; ${await words(page)}`);
+  await linkDone(page, 30000);
+  await fm1(() => { window.fm1.slowMs = 0; });
+
+  const was = reelsOf(await state(page));
+  await press(page, "#read");
+  await linkDone(page);
+  const s = await state(page);
+  const back = await page.evaluate(() => Array.from(window.reelsPage.bank() || []));
+  check(JSON.stringify(reelsOf(s)) === JSON.stringify(was) && same(back, loaded) && /Read 2 reels/.test(await words(page)),
+        "Read: the FM-1's reels in the library (names, rates, depths, slices, samples, sizes), the same bank byte for byte",
+        `${JSON.stringify(reelsOf(s).map((r) => [r.name, r.slices.length, r.samples, r.bytes]))} vs ${JSON.stringify(was.map((r) => [r.name, r.slices.length, r.samples, r.bytes]))}`);
+  check(/Read 2 reels/.test(await words(page)) && /copy/i.test(await words(page)), "and it says their sound is the FM-1's copy", await words(page));
+  await fm1(() => { window.fm1.bank = window.fm1.bank.slice(); window.fm1.bank[900] ^= 0x55; });
+  await press(page, "#read");
+  await linkDone(page);
+  check(/damaged/.test(await txt(page, "#link-alert")) && JSON.stringify(reelsOf(await state(page))) === JSON.stringify(was),
+        "a damaged bank read back: refused in words, the library left as it was", await words(page));
+  await press(page, "#clear-fm1");
+  await linkDone(page);
+  check(await fm1(() => window.fm1.bank.length === 0) && /[Cc]leared/.test(await words(page)), "Clear: the FM-1 has no reels of yours", await words(page));
+  check(errors.length === 0, "no errors while loading, reading and clearing", errors.join(" | "));
+  await ctx.close();
+}
+// the browser said no to MIDI; MIDI allowed and no FM-1; no Web MIDI at all (Firefox, Safari)
+for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["empty", /No FM-1/, "no FM-1 plugged in"]]) {
+  const { page, ctx, errors } = await open(1280, 1000, { midi });
+  await twoReels(page);
+  await press(page, "#load");
+  await linkDone(page);
+  check(want.test(await txt(page, "#link-alert")) && errors.length === 0, `${what}: said in words`, await words(page));
+  await ctx.close();
+}
+{
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "none" });
+  await twoReels(page);
+  const why = await txt(page, "#link-why");
+  check(/Chrome/.test(why) && /Edge/.test(why) && await page.locator("#load").isDisabled() && await page.locator("#try-emu").isEnabled().catch(() => false) &&
+        await page.locator("#save-file").isEnabled() && errors.length === 0,
+        "no Web MIDI: the page says so, and still offers the emulator and a file", why.trim());
+  await ctx.close();
+}
+
+// the emulator in a second tab (its port part): load, REEL 6 on the tape track, a slice heard, read back, busy while
+// its sequencer plays, kept across a reload (emu = ["data"]), cleared
+{
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "refuse" });
+  page.on("dialog", (d) => d.accept());
+  const emu = await ctx.newPage(), emuErrors = [];
+  emu.on("pageerror", (e) => emuErrors.push(String(e)));
+  const said = () => emu.evaluate(() => document.getElementById("said").textContent.toUpperCase());
+  const sleep = (ms) => emu.waitForTimeout(ms);
+  async function switchOn() {
+    await emu.click("#go");
+    await emu.waitForFunction(() => document.getElementById("status").textContent.startsWith("On"), null, { timeout: 20000 });
+    await emu.evaluate(() => {                    // its level every 10 ms (as tests/emu_test.mjs taps it)
+      const an = gain.context.createAnalyser(), buf = new Float32Array(512);
+      an.fftSize = 512; node.connect(an); window.lv = [];
+      setInterval(() => { an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; window.lv.push(Math.sqrt(s / 512)); }, 10);
+    });
+    await sleep(3600);
+  }
+  const centre = (what, name) => emu.evaluate(([what, name]) => {
+    const c = what === "key" ? keys[name] : what === "btn" ? buttons[name] : knobs[name];
+    c.hit.scrollIntoView({ block: "center" });
+    const q = c.hit.getBoundingClientRect();
+    return [q.x + q.width / 2, q.y + q.height / 2];
+  }, [what, name]);
+  async function tap(what, name, ms = 90) { const [x, y] = await centre(what, name); await emu.mouse.move(x, y); await emu.mouse.down(); await sleep(ms); await emu.mouse.up(); await sleep(70); }
+  async function turn(name, n) {
+    const [x, y] = await centre("knob", name);
+    await emu.mouse.move(x, y);
+    for (let i = 0; i < Math.abs(n); i++) { await emu.mouse.wheel(0, n > 0 ? -100 : 100); await sleep(25); }
+    await sleep(700);
+  }
+  const keyLevel = async (k) => { const m = await emu.evaluate(() => window.lv.length); await tap("key", k, 300); await sleep(300); return emu.evaluate((m) => Math.max(0, ...window.lv.slice(m)), m); };
+  const saidSoon = (text, ms = 6000) => emu.waitForFunction((t) => document.getElementById("said").textContent.toUpperCase().includes(t), text, { timeout: ms }).then(() => true).catch(() => false);
+
+  await emu.goto(EMU);
+  await switchOn();
+  await page.bringToFront();
+  await twoReels(page);
+  const names = (await state(page)).reels.map((r) => r.name);
+  await press(page, "#try-emu");
+  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
+  await press(page, "#link-go");
+  await linkDone(page, 30000);
+  check(await saidSoon("REELS LOADED 2") && /Loaded 2 reels/.test(await words(page)) && /emulator/.test(await words(page)),
+        "Try in the emulator: its screen reader says REELS LOADED 2", `${await said()}; ${await words(page)}`);
+
+  await emu.bringToFront();
+  const knobNames = await emu.evaluate(() => Object.keys(knobs));
+  const ALGO = knobNames.find((n) => n.startsWith("ALGO")), K1 = knobNames.find((n) => n.endsWith("1"));
+  await tap("btn", "SEQ"); await sleep(200); await turn(ALGO, 5); await tap("btn", "EDIT"); await sleep(500);
+  const page1 = await said();
+  let before = "", found = -1;
+  for (let i = 0; i < 14 && found < 0; i++) {
+    const last = await said();
+    await turn(K1, 1);
+    if ((await said()).startsWith(`REEL ${names[0]}`)) { found = i; before = last; }
+  }
+  await turn(K1, 1);
+  const next = await said();
+  check(page1.includes("TAPE") && found >= 0 && /^REEL [A-Z]+/.test(before) && !before.includes("EMPTY") && next.startsWith(`REEL ${names[1]}`),
+        "on its tape track the slot after the six films (REEL 6) names the first reel, REEL 7 the second", `${page1.slice(0, 40)}…; ${before} -> REEL ${names[0]} -> ${next}`);
+  await turn(K1, 1);
+  const empty = await said(), quiet = await keyLevel(0);
+  await turn(K1, -2);
+  const loud = await keyLevel(0);
+  check(empty.startsWith("REEL EMPTY") && loud > 0.01 && quiet < 0.003, "a slice key gives sound on the first reel (an empty slot gives none)",
+        `${names[0]} ${loud.toFixed(3)}, ${empty} ${quiet.toFixed(4)}`);
+
+  await page.bringToFront();
+  const was = reelsOf(await state(page));
+  check(/emulator/.test(await txt(page, "#read")), "Read and Clear say they are the emulator's now", await txt(page, "#read"));
+  await press(page, "#read");
+  await linkDone(page);
+  check(JSON.stringify(reelsOf(await state(page))) === JSON.stringify(was) && /Read 2 reels/.test(await words(page)), "Read brings the same two reels back (names, slices, sizes)",
+        `${JSON.stringify(reelsOf(await state(page)).map((r) => [r.name, r.slices, r.bytes]))} vs ${JSON.stringify(was.map((r) => [r.name, r.slices, r.bytes]))}`);
+
+  await emu.bringToFront();
+  await tap("btn", "PLAY"); await sleep(300);
+  await page.bringToFront();
+  await press(page, "#try-emu");
+  await linkDone(page, 30000);
+  const busy = await words(page);
+  await emu.bringToFront();
+  await tap("btn", "PLAY"); await sleep(300);
+  check(/stop the FM-1 first/.test(busy), "loading while the emulator's sequencer plays: stop the FM-1 first", busy);
+
+  await sleep(1500);                              // (the emulator keeps its data area in the browser as it changes)
+  await emu.reload();
+  await switchOn();
+  await page.bringToFront();
+  await page.evaluate(() => { for (const b of document.querySelectorAll('#reels [data-act="del"]')) b.click(); });
+  await page.waitForFunction(() => window.reelsPage.state().reels.length === 0, null, { timeout: 5000 }).catch(() => {});
+  await press(page, "#read");
+  await linkDone(page, 30000);
+  check(JSON.stringify(reelsOf(await state(page))) === JSON.stringify(was) && /Read 2 reels/.test(await words(page)), "the emulator reloaded still has the reels", await words(page));
+  await press(page, "#clear-fm1");
+  await linkDone(page);
+  check(await saidSoon("REELS CLEARED"), "Clear: the emulator says REELS CLEARED", `${await said()}; ${await words(page)}`);
+  check(errors.length === 0 && emuErrors.length === 0, "no errors on the page or the emulator", [...errors, ...emuErrors].join(" | "));
+  await ctx.close();
+}
+
+// no emulator running: Try in the emulator opens one in a new tab, waits for it to be switched on, and loads there
+{
+  const { page, ctx, errors } = await open(1280, 1000, { midi: "refuse" });
+  await twoReels(page);
+  const popup = ctx.waitForEvent("page", { timeout: 10000 }).catch(() => null);
+  await press(page, "#try-emu");
+  const emu = await popup;
+  let ok = false;
+  if (emu) {
+    await emu.waitForLoadState();
+    const waiting = await words(page);
+    await emu.click("#go");
+    await page.waitForSelector("#link-ask", { state: "visible", timeout: 30000 }).catch(() => {});
+    await press(page, "#link-go");
+    await linkDone(page, 30000);
+    ok = emu.url() === EMU && /new tab/.test(waiting) && /Loaded 2 reels into the emulator/.test(await words(page));
+    console.log(`     (${emu.url()}; "${waiting.trim()}")`);
+  }
+  check(ok && errors.length === 0, "no emulator running: Try in the emulator opens ../emu/, waits for it to be switched on, and loads", `${await words(page)} ${errors.join(" | ")}`);
+  await ctx.close();
+}
+
+// how the loading looks: found (asking first), loading, loaded, refused, no Web MIDI; at 1280 and 390
+for (const w of [1280, 390]) {
+  const { page, ctx } = await open(w, 900, { midi: "fm1", room: 155432, ms: 300 });
+  await twoReels(page);
+  await press(page, "#load");
+  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
+  await page.locator("#tape").screenshot({ path: `${SHOTS}/link-w${w}-found.png` });
+  await page.evaluate(() => { window.fm1.slowMs = 25; });
+  await press(page, "#link-go");
+  await page.waitForFunction(() => document.getElementById("link-progress").value > 0.3, null, { timeout: 10000 }).catch(() => {});
+  await page.locator("#tape").screenshot({ path: `${SHOTS}/link-w${w}-loading.png` });
+  await linkDone(page, 30000);
+  await page.locator("#tape").screenshot({ path: `${SHOTS}/link-w${w}-loaded.png` });
+  await page.evaluate(() => { window.fm1.slowMs = 0; window.fm1.refuse = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  await page.locator("#tape").screenshot({ path: `${SHOTS}/link-w${w}-refused.png` });
+  await ctx.close();
+  const none = await open(w, 900, { midi: "none" });
+  await twoReels(none.page);
+  await none.page.locator("#tape").screenshot({ path: `${SHOTS}/link-w${w}-nomidi.png` });
+  await none.ctx.close();
 }
 
 // ---------------------------------------------------------------- how it looks: empty, two reels, over, at three widths
