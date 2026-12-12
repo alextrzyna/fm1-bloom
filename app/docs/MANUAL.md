@@ -151,13 +151,18 @@ BLOOM plays itself: six tracks of steps, looping. Tracks 1 to 4 are four sounds,
 the tape: its voices, a slice of the reel a note. A pattern is up to 64 sixteenth notes a track, each track with its
 own length, and there are six patterns, A to F.
 
+**The first time.** Until something of yours has been saved, BLOOM starts in the demo song with PRESS PLAY on the
+screen. Press **PLAY** to hear it. To start your own, hold **HOME** and **REC** for two seconds (the screen says so
+while the song plays): you are in project 1, empty. **EDIT** takes you to the sounds; that ends the first time too.
+
 **The demo.** Hold **HOME** and tap the fifth white key, then press PLAY: a whole song, made with nothing but what
 this chapter describes. Look through its patterns and its song, change anything; none of it is kept, and it is as
 it was the next time you open it. HOME and one of the first four keys takes you back to your own projects.
 
 **Starting over.** Hold **HOME** and **REC** together for two seconds, with the sequencer stopped: the open project is
 emptied (every pattern, its locks, the song, the tempo, the tracks' sounds and mix) and saved so. The screen says
-PROJECT n CLEARED. There is no undo. The other projects and the demo are not touched.
+PROJECT n CLEARED. There is no undo. The other projects are not touched. In the demo the same hold
+does not clear anything: it takes you back to your own project.
 
 **SEQ** opens the sequencer's view, SEQ again shows [the song](#the-sequencer), and EDIT goes back to the sound.
 **PLAY** starts and stops from any view.

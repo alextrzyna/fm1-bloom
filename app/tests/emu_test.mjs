@@ -77,6 +77,16 @@ const knobNames = await page.evaluate(() => Object.keys(knobs));
 const PRESET = knobNames.find((n) => n.startsWith("PRESET")), ALGO = knobNames.find((n) => n.startsWith("ALGO")), SELECT = "SELECT";
 const K = [1, 2, 3, 4].map((i) => knobNames.find((n) => n.endsWith(String(i))));
 
+// the first run (nothing saved yet): the demo with PRESS PLAY; it plays; HOME and REC held leave it for project 1
+await sleep(600);
+const first = await saidText();
+await shot("00-first-run");
+let m0 = await mark(); await press("PLAY"); await sleep(3500);
+check((await onsets(m0)) >= 3, "the first run: PLAY plays the demo", (await onsets(m0)) + " onsets, said at the start " + JSON.stringify(first));
+await shot("00b-first-run-plays");
+await latch("btn", "HOME"); await latch("btn", "REC"); await sleep(2500); await latch("btn", "REC"); await latch("btn", "HOME"); await sleep(900);
+check((await saidText()) === "PROJECT 1", "HOME and REC held: the demo is left for project 1", JSON.stringify(await saidText()));
+await press("EDIT"); await sleep(400); await quiet();
 let m = await mark();
 await down("key", W[7]); await sleep(150);
 check(((await lights()).k >> W[7] & 1) === 1, "a held key lights");
@@ -236,6 +246,22 @@ check((await row(1)) === 3 && (await lit(BT.SAVE)), "three steps in project 2: S
 await shot("08-project-2");
 await sleep(3800);
 check(!(await lit(BT.SAVE)), "three seconds later it has saved itself: the light goes out");
+// HOME and REC held for two seconds: the open project is cleared (and only it)
+await latch("btn", "HOME"); await latch("btn", "REC"); await sleep(2500); await latch("btn", "REC"); await latch("btn", "HOME"); await sleep(500);
+check((await saidText()) === "PROJECT 2 CLEARED" && (await row(1)) === 0, "HOME and REC held: project 2 is cleared", JSON.stringify(await saidText()) + " " + (await row(1)));
+for (const i of [1, 5, 9]) await white(i);          // (its three steps again, for the reload check below)
+await sleep(3800);
+// the demo: HOME and the fifth white key; its steps carry locks (a held locked step's lock page says so), and it plays
+await latch("btn", "HOME"); await white(4); await latch("btn", "HOME"); await sleep(600);
+check((await saidText()) === "PROJECT DEMO" || (await saidText()).includes("DEMO"), "HOME and the fifth white key: the demo", JSON.stringify(await saidText()));
+await turn("SELECT", 1); await sleep(300);
+await latch("key", W[0]); await sleep(200); await press("EDIT"); await sleep(700);
+check(/ 9 OF 128 LOCKS\.$/.test(await saidText()), "the demo's pattern B has its nine locks", JSON.stringify(await saidText()));
+await press("EDIT"); await press("EDIT"); await sleep(200); await latch("key", W[0]); await sleep(300);
+await turn("SELECT", -1); await sleep(300);
+m = await mark(); await press("PLAY"); await sleep(4000);
+check((await onsets(m)) >= 4, "the demo plays", (await onsets(m)) + " onsets");
+await press("PLAY"); await sleep(400);
 await latch("btn", "HOME"); await white(0); await latch("btn", "HOME"); await sleep(400);
 check((await row(1)) === rec && (await row(4)) > 0, "project 1 again: its own patterns");
 // the song: SEQ again shows its slots; slot 1 pattern A, slot 2 pattern C twice, played round

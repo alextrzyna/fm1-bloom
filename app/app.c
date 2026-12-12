@@ -63,6 +63,10 @@ static void deck_from(uint32_t deck, const uint8_t *p, uint32_t vol)   /* a TAPE
 
 static void mix_apply(uint32_t t);
 static void demo_fx(void);
+/* the first run: nothing was ever saved, so it starts in the demo with PRESS PLAY over the bottom band, then the way
+ * out. 1 at the start, 2 once the demo is open; 0 for good when the demo is left (a project opened, or EDIT) */
+static uint8_t first_run, first_played, first_end, demo_leave;
+static uint32_t first_t0;
 static volatile uint8_t demo_fx_once;       /* the demo was opened: track 1's effects are the demo's own, until its sound changes */
 
 static fx_set_t fxs;                         /* the effects as they stand: the patch's, then MIDI's (CC 20..26) */
@@ -1215,8 +1219,14 @@ static int sq_write(void)                    /* the open project to the flash: w
 
 static void sq_load(void)                    /* at the start: the project that was open */
 {
-    uint32_t i;
+    uint32_t i, j;
     uint8_t set[2];
+    first_run = plat_store_size(OBJ_SET) < 0;            /* nothing of the sequencer's in the flash: the first run */
+    for (i = 0; i < SQ_PROJECTS; i++)
+        for (j = 0; j <= SQ_PATS; j++)
+            if (plat_store_size(proj_obj(i, j)) >= 0)
+                first_run = 0;
+    first_played = first_end = demo_leave = 0;
     sq_read(plat_store_load(OBJ_SET, set, sizeof set) == (int)sizeof set && set[0] == 1u && set[1] < SQ_PROJECTS ? set[1] : 0u);
     arp_bpm = (uint8_t)clamp(sq.bpm, 40, 240);
     for (i = 0; i < 16u; i++)
@@ -1393,8 +1403,10 @@ static void project_open(uint32_t p)         /* another of the four projects: th
         return;
     }
     sq_read(p);
-    if (p != SQ_DEMO)                        /* (it starts on the project of its own that was open) */
+    if (p != SQ_DEMO) {                      /* (it starts on the project of its own that was open) */
         plat_store_save(OBJ_SET, set, sizeof set);
+        first_run = first_end = 0;
+    }
     arp_bpm = (uint8_t)clamp(sq.bpm, 40, 240);
     sq_patn = sq_next = sq_mute = 0;
     ui.scur = sq_song_cur = 0;
@@ -1412,14 +1424,24 @@ static void project_open(uint32_t p)         /* another of the four projects: th
     app_say("PROJECT", n);
 }
 
+static void demo_out(void)                   /* from the demo to the project of one's own that was open (the first, at first) */
+{
+    uint8_t set[2];
+    project_open(plat_store_load(OBJ_SET, set, sizeof set) == (int)sizeof set && set[0] == 1u && set[1] < SQ_PROJECTS ? set[1] : 0u);
+}
+
 static void project_clear(void)              /* HOME and REC held: the open project emptied, and saved so */
 {
     uint32_t i;
     uint8_t *raw = (uint8_t *)sq_pat;
     const uint32_t p = sq_proj;
     char n[12] = "PROJECT ";
-    if (p == SQ_DEMO) {                      /* (the demo is the firmware's: open it again and it is whole) */
-        app_say("THE DEMO", "STAYS");
+    if (p == SQ_DEMO) {                      /* the demo is not cleared: it is left, for the project of one's own */
+        if (sq_on) {                         /* (stopped first: the flash is not read while it plays) */
+            ev_push(AEV_PLAY, 0, 0);
+            demo_leave = 1;
+        } else
+            demo_out();
         return;
     }
     if (sq_on) {                             /* (the audio interrupt reads the steps; the flash is not written while it plays) */
@@ -1446,6 +1468,7 @@ static void project_clear(void)              /* HOME and REC held: the open proj
 static void knob_text(uint32_t k, char *t);
 static void note_text(uint32_t note, char *b);
 
+static uint32_t first_hint(uint32_t now);
 static void speak_screen(uint32_t flags, uint32_t quiet)   /* the whole screen (said once it has stood for quiet ms) */
 {
     static const char *const TRACK[SQ_TRACKS] = {"TRACK 1", "TRACK 2", "TRACK 3", "TRACK 4", "KIT", "TAPE"};
@@ -1483,6 +1506,8 @@ static void speak_screen(uint32_t flags, uint32_t quiet)   /* the whole screen (
         text_cat(t, n);
         text_cat(t, ". ");
     } else if (ui.seqv) {
+        if (first_hint(plat_ms()))
+            text_cat(t, first_hint(plat_ms()) == 1u ? "PRESS PLAY. " : "HOLD HOME AND REC TO START YOUR OWN. ");
         text_cat(t, "SEQUENCER. ");
         text_cat(t, TRACK[TRK]);
         text_cat(t, ". ");
@@ -2185,6 +2210,10 @@ static void input(void)
             lock_page(1u);
             speak_screen(ANN_NOW, 300u);
         } else if (k == B_EDIT) {
+            if (ui.seqv && first_run) {      /* (the first run ends here: the sounds were chosen over the demo) */
+                first_run = 0;
+                first_end = 1;
+            }
             if (ui.seqv)                     /* back to the sound */
                 ui.seqv = ui.song = 0;
             else
@@ -2899,6 +2928,15 @@ static void draw_song_knobs(uint16_t hi, uint16_t mid)   /* the bottom band in t
     cv_blit(0, 174);
 }
 
+static uint32_t first_hint(uint32_t now)                 /* the first run's words over the bottom band: 1 PRESS PLAY, 2 the way out */
+{
+    if (first_run != 2u || sq_proj != SQ_DEMO || !ui.seqv || ui.song || ui.st_key != 255u)
+        return 0u;
+    if (!sq_on)
+        return first_played ? 2u : 1u;
+    return now - first_t0 < 8000u ? 2u : 0u;
+}
+
 static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in the sequencer's view */
 {
     static const char *const NAME[3][4] = {{"TEMPO", "SWING", "LENGTH", "LEVEL"}, {"NOTE", "VELOCITY", "LENGTH", "CHANCE"}, {"PAN", "WIDTH", "SPACE", "ECHO"}};
@@ -2911,6 +2949,14 @@ static void draw_seq_knobs(uint16_t hi, uint16_t mid)    /* the bottom band in t
         if (s->vel[i] && (TRK == SQ_KIT ? s->note[i] % 12u == ui.lane : !s->vel[at] || s->note[i] < s->note[at]))
             at = i;
     cv_begin(240, 66, C_BLACK);
+    if ((k = first_hint(plat_ms())) != 0u) {             /* the first run: what to press, on a plate of the sound's colour */
+        const char *a = k == 1u ? "PRESS PLAY" : "HOLD HOME + REC", *b = k == 1u ? "TO HEAR THE DEMO SONG" : "TO START YOUR OWN";
+        cv_rect(4, 3, 232, 58, hi);
+        cv_text((240 - text_w(&FONT_B, a)) / 2, 10, &FONT_B, a, C_BLACK);
+        cv_text((240 - text_w(&FONT_XS, b)) / 2, 38, &FONT_XS, b, C_BLACK);
+        cv_blit(0, 174);
+        return;
+    }
     for (k = 0; k < 4u; k++) {
         int32_t x = 6 + (int32_t)k * 59, bar;
         const felucca_font_t *f = &FONT_B;
@@ -3107,6 +3153,13 @@ void app_ui_init(void)
         ui.knote[k] = 255u;
     ui.st_key = 255u;
     ui.redraw = 1;
+    if (first_run) {                         /* the first run: the demo, its steps on the screen (after the boot picture) */
+        first_run = 2;
+        project_open(SQ_DEMO);
+        ui.msg_until = 0;
+        ui.seqv = 1;
+        ui.rows = 0xBFu;
+    }
     intro_begin();
 }
 
@@ -3115,6 +3168,33 @@ void app_frame(void)
     static uint32_t last_tick, last_voices, draws_t0;
     uint32_t now = plat_ms();
     input();
+    {                                        /* the first run's words, and the demo left as it played */
+        static uint8_t on_was, hint_was;
+        uint32_t h;
+        if (first_run == 2u && sq_on && !on_was) {
+            first_played = 1;
+            first_t0 = now;
+        }
+        on_was = sq_on;
+        if (demo_leave && !sq_on) {
+            demo_leave = 0;
+            if (sq_proj == SQ_DEMO)
+                demo_out();
+        }
+        h = first_hint(now);
+        if (h != hint_was) {
+            hint_was = (uint8_t)h;
+            ui.redraw = 1;
+            if (h && ann_on())
+                ann_say(h == 1u ? "PRESS PLAY" : "HOLD HOME AND REC TO START YOUR OWN", 0, ANN_NOW);
+        }
+        /* left by EDIT: remembered (project 1 next time), written as a project saves itself: stopped and silent */
+        if (first_end && !sq_on && !ui.keys && fx_level() <= 0.01f) {
+            const uint8_t set[2] = {1, 0};
+            first_end = 0;
+            plat_store_save(OBJ_SET, set, sizeof set);
+        }
+    }
 #ifdef BLOOM_PROF
     if (prof_req) {                          /* F0 7D 42 50, then 16 averages in us a block, 14 bits each, F7 */
         uint8_t f[4 + 32 + 1] = {0xF0, 0x7D, 0x42, 0x50};
@@ -3292,6 +3372,8 @@ int app_expect(const char *what, int *got)
         *got = (int)TRK + 1;
     else if (!strcmp(what, "playing"))
         *got = sq_on;
+    else if (!strcmp(what, "hint"))          /* the first run's words: 0 none, 1 PRESS PLAY, 2 the way out */
+        *got = (int)first_hint(plat_ms());
     else if (!strcmp(what, "rec"))
         *got = sq_rec;
     else if (!strcmp(what, "seq"))

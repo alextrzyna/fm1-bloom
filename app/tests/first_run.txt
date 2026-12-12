@@ -1,0 +1,75 @@
+# the first run (nothing was ever saved): the demo, in the sequencer's view, PRESS PLAY over the bottom band; as it
+# plays, the way out (HOME and REC held) for eight seconds, and again when it stops. Leaving ends the first run.
+master 4096
+wait 2800
+expect project 5
+expect view 1
+expect hint 1
+expect locks 2
+shot first_press_play.png
+listen
+wait 400
+said PRESS PLAY
+tap PLAY
+wait 1000
+expect playing 1
+expect hint 2
+shot first_way_out.png
+wait 8000
+expect hint 0
+tap PLAY
+wait 400
+expect playing 0
+expect hint 2
+# a held step has the band for itself
+turn ALGO 2
+wait 100
+tap OCT+
+wait 100
+key w0 down 100
+wait 200
+expect hint 0
+key w0 up
+wait 200
+expect hint 2
+tap OCT-
+turn ALGO -2
+wait 100
+# not left: a restart is the first run again
+reboot
+wait 2800
+expect project 5
+expect view 1
+expect hint 1
+# left as it plays, HOME and REC held: it stops, and the project of one's own opens (empty)
+tap PLAY
+wait 600
+expect playing 1
+press HOME
+press REC
+wait 2300
+release REC
+release HOME
+wait 900
+expect playing 0
+expect project 1
+expect hint 0
+expect steps 0
+expect view 1
+# the demo opened again later: no hints
+press HOME
+tapkey w4
+release HOME
+wait 800
+expect project 5
+expect hint 0
+press HOME
+tapkey w0
+release HOME
+wait 600
+reboot
+wait 2800
+expect project 1
+expect view 0
+expect hint 0
+flash_dump used.flash

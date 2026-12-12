@@ -1,0 +1,19 @@
+# the first run left by EDIT (to the sounds): that ends it too, once the flash can be written
+master 4096
+wait 2800
+expect project 5
+expect hint 1
+tap EDIT
+wait 300
+expect view 0
+expect hint 0
+tap SEQ
+wait 300
+expect view 1
+expect hint 0
+wait 4000
+reboot
+wait 2800
+expect project 1
+expect view 0
+expect hint 0

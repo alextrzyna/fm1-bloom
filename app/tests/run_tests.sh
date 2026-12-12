@@ -18,6 +18,12 @@ run() {
     tail -1 "$2/log.txt"
     if grep -q FAIL "$2/log.txt"; then grep FAIL "$2/log.txt"; exit 1; fi
 }
+# the first run (an empty flash: the demo, PRESS PLAY) has tests of its own; every other test starts as a device that
+# has been used (the flash the first of them leaves: the demo left, nothing else saved)
+run first_run build/host/first
+mv used.flash build/host/used.flash
+run first_run_edit build/host/first
+export FM1B_FLASH=build/host/used.flash
 run basic build/host
 run play build/host/play
 python3 tests/play_check.py build/host/play

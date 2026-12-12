@@ -1,5 +1,5 @@
 # HOME and REC held for two seconds: the open project is emptied (its steps, locks, song, tempo, sounds, mix), and
-# saved so. Not while it plays, not by a short hold, not another project, not the demo.
+# saved so. Not while it plays, not by a short hold, not another project; in the demo the same hold leaves it.
 master 4096
 wait 2800
 tap SEQ
@@ -104,7 +104,7 @@ expect tempo 120
 turn SELECT 1
 wait 100
 expect steps 0
-# the demo is not cleared
+# the demo is not cleared: HOME and REC there leave it, for the project that was open
 press HOME
 tapkey w4
 release HOME
@@ -116,5 +116,13 @@ press REC
 wait 2300
 release REC
 release HOME
-wait 200
+wait 600
+expect project 1
+expect steps 0
+# (and the demo is whole when it is opened again)
+press HOME
+tapkey w4
+release HOME
+wait 800
+expect project 5
 expect locks 2
