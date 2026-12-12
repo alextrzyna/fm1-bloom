@@ -6,6 +6,9 @@ written up in docs/REELS-FORMAT.md.
   reelbank.py check IN.bank [--w3]       the slots, or the rule that fails
   reelbank.py flash IN.bank FLASH.img [--w3]   the bank laid on the windows of a 1 MiB image (made, 0xFF, if none)
   reelbank.py film N [OUT.bank]          film N's own samples as a reel (and as slot 0 of a bank)
+      [--rate R] [--shift S]             ... decimated to rate R (the mean of R samples), its steps >> S
+      [--expect OUT.mu]                  ... and the samples the bank's slot 0 decodes to, as mu-law bytes
+      [--run-end]                        ... its last block moved to end (with its four bytes) at the first run's end
   reelbank.py break IN.bank OUT.bank RULE   a bank that breaks that rule and no other (for the checkers' tests)
   reelbank.py table                      seconds that fit, rate 1..3 by bits 8, 6, 5, 4, from the films' own sound"""
 import functools, os, re, struct, sys, zlib
@@ -221,6 +224,28 @@ def from_wav(path, rate, shift, slices="auto", name=None):
         name = re.sub(r"[^A-Z0-9 ]", "", os.path.splitext(os.path.basename(path))[0].upper())[:10].strip() or "REEL"
     return Reel(name, bytes(_ulaw(x)), rate, shift, cuts)
 
+def film_reel(n, rate=1, shift=0):
+    """film n as a Reel at a slower rate (its own audio decimated: the mean of `rate` samples) and a shift"""
+    r = film(n)
+    mu = _decimate(r.mulaw, rate) if rate > 1 else r.mulaw
+    return Reel(r.name, mu, rate, shift, [x // rate for x in r.slices])
+
+def at_run_end(bank, w3=False):
+    """the bank with slot 0's last block moved so that it and its four bytes end on the first run's last byte (the
+    bank grows to there): the reader's look ahead then touches the run's last byte and no further"""
+    b = bytearray(bank)
+    n, table = struct.unpack("<II", b[HEAD + 12:HEAD + 20])
+    j = (n + 255) // 256 - 1
+    a = struct.unpack("<I", b[table + 4 * j:table + 4 * j + 4])[0]
+    blk = bytes(b[a:tapepack.decode_block(bytes(b), a)[1]])
+    end = RUNS(w3)[0][1]
+    at = end - 4 - len(blk)
+    if at < len(b): raise ValueError("the bank already reaches past the first run")
+    b += bytes(end - len(b))
+    b[at:at + len(blk)] = blk
+    b[table + 4 * j:table + 4 * j + 4] = struct.pack("<I", at)
+    return _seal(b)
+
 def _break(bank, rule, w3=False):
     b = bytearray(bank)
     length = struct.unpack("<I", b[8:12])[0]
@@ -319,9 +344,14 @@ def main(a):
         for off, data in to_flash(open(a[1], "rb").read(), w3): img[off:off + len(data)] = data
         open(a[2], "wb").write(img)
     elif a[0] == "film":
-        r = film(int(a[1]))
+        opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
+        r = film_reel(int(a[1]), int(opt("--rate", 1)), int(opt("--shift", 0)))
         print(r.name, len(r.mulaw), "samples, slices", r.slices)
-        if len(a) > 2: open(a[2], "wb").write(build([r], w3))
+        if len(a) > 2 and not a[2].startswith("--"):
+            bank = build([r], w3)
+            if "--run-end" in a: bank = at_run_end(bank, w3)
+            open(a[2], "wb").write(bank)
+            if opt("--expect"): open(opt("--expect"), "wb").write(check(bank, w3)[0].mulaw)
     elif a[0] == "break":
         open(a[2], "wb").write(break_rule(open(a[1], "rb").read(), a[3], w3))
     elif a[0] == "table":

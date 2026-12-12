@@ -117,6 +117,24 @@ b3 = bytearray(build([None, film0])); b3[16 + 3] = 0xff    # (an empty slot's na
 assert check(sealed(b3))[0] is None
 check(bank)
 
+# the fixtures dsp/tape.c's test asks for: a film slower, and a bank whose last block ends on a run's last byte
+slow = reelbank.film_reel(0, 3, 0)
+assert (slow.rate, len(slow.mulaw), slow.slices) == (3, len(film0.mulaw) // 3, [x // 3 for x in film0.slices])
+plain = build([slow])
+moved = reelbank.at_run_end(plain)
+assert len(moved) == RUNS()[0][1] and check(moved)[0].mulaw == check(plain)[0].mulaw
+n3, t3 = struct.unpack("<II", moved[16 + 12:16 + 20])
+a3 = struct.unpack("<I", moved[t3 + 4 * ((n3 + 255) // 256 - 1):][:4])[0]
+assert tapepack.decode_block(moved, a3)[1] + 4 == RUNS()[0][1]
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    out, mu4 = os.path.join(d, "f.bank"), os.path.join(d, "f.mu")
+    import contextlib, io
+    with contextlib.redirect_stdout(io.StringIO()):
+        reelbank.main(["film", "0", out, "--rate", "2", "--shift", "4", "--expect", mu4])
+    got = check(open(out, "rb").read())[0]
+    assert (got.rate, got.shift) == (2, 4) and open(mu4, "rb").read() == got.mulaw == coarse(reelbank.film_reel(0, 2, 4))
+
 # too much: 20 s of film at rate 1 and 8 bits does not fit
 big = Reel("BIG", (film0.mulaw + film(1).mulaw + film(2).mulaw + film(3).mulaw)[:int(20 * reelbank.RATE)], 1, 0, [0])
 must_raise(lambda: build([big]), "too big by")

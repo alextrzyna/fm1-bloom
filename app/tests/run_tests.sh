@@ -11,6 +11,17 @@ cc -O2 -Wall -I../base/include -Idsp tests/tape_pack.c -o build/host/tape_pack
 build/host/tape_pack build/host/reels.bin
 # the reel bank's reference (tools/reelbank.py): the packer's shift, a bank built and checked, every rule that makes no bank
 python3 tests/reelbank_test.py
+# TAPE reading a bank: banks made by the reference (film 0 as it is, at half and a third its rate, at 4 bits; one per
+# rule of no bank), read by dsp/tape.c
+B=build/host
+python3 tools/reelbank.py film 0 $B/bank_f0.bank >/dev/null
+python3 tools/reelbank.py film 0 $B/bank_f0r2.bank --rate 2 >/dev/null
+python3 tools/reelbank.py film 0 $B/bank_f0s4.bank --shift 4 --expect $B/bank_f0s4.mu >/dev/null
+python3 tools/reelbank.py film 0 $B/bank_f0r3end.bank --rate 3 --run-end >/dev/null
+RULES=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import reelbank; print(' '.join(reelbank.RULES))")
+for r in $RULES; do python3 tools/reelbank.py break $B/bank_f0.bank $B/bank_break_$r.bank $r; done
+cc -O2 -ffp-contract=off -Wall -Wextra -I../base/include -Idsp tests/tape_bank.c -lm -o $B/tape_bank
+$B/tape_bank $B $RULES
 PY=python3; [ -x ../base/.venv/bin/python ] && PY=../base/.venv/bin/python
 "$PY" ../base/tools/build.py . --host >/dev/null 2>&1
 # the app in the simulator: a script's last line, and no expectation failed

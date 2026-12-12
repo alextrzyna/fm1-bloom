@@ -9,8 +9,21 @@
 #define TAPE_DECKS 3u               /* 0: slices (MIDI channel 5)  1: one slice at the key's pitch (channel 6)  2: the panel's, slices */
 enum { TP_REEL, TP_SLICE, TP_SPEED, TP_REVERSE, TP_TONE, TP_LEVEL, TP_PAN, TP_ROOM, TP_ECHO, TP_ONESHOT, TP_CLEAN, TP_N };   /* CLEAN: past the tape's wow and hiss, not through them */
 
+/* The reels: the six films kept in the firmware, then the eight slots of the person's own bank (docs/REELS-FORMAT.md),
+ * which the Reels page lays in spare flash. A slot with no reel is "EMPTY", has no slices, and a note on it sounds
+ * nothing. */
+#define TAPE_FILMS 6u
+#define TAPE_SLOTS 8u
+/* the bank's bytes as the flash holds them: a pointer to n bytes in a row from a logical offset, or 0 (outside the
+ * bank, or across the end of a run) */
+typedef const uint8_t *(*tape_at_fn)(uint32_t logical, uint32_t n);
+
 void tape_init(void);
-uint32_t tape_reels(void);
+/* takes the bank read through at, if every rule of the format holds (its CRC too: every block is decoded once): the
+ * reels it holds, 0 for no bank (at 0: the bank dropped). Stops every voice first. From the main loop, with
+ * tape_render not running meanwhile (the caller mutes). room: the bank's room in bytes (reelmap.h REEL_ROOM) */
+int tape_bank_set(tape_at_fn at, uint32_t room);
+uint32_t tape_reels(void);                           /* 14: the films and the slots */
 const char *tape_reel_name(uint32_t reel);
 uint32_t tape_slices(uint32_t reel);
 /* a deck's settings, 0..127 each. SPEED: 64 as recorded, a semitone a step. TONE: 127 open. LEVEL: 100 as recorded */
