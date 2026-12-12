@@ -173,6 +173,8 @@ must_raise(lambda: build([big]), "too big by")
 try:
     import numpy as np
 except ImportError:
+    if os.environ.get("BLOOM_STRICT") == "1":
+        raise SystemExit("FAIL reelbank_test: the fixtures not tested (no numpy; BLOOM_STRICT=1)")
     print("reelbank_test: fixtures skipped (no numpy)")
 else:
     import json

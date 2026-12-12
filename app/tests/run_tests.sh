@@ -10,7 +10,8 @@ python3 tools/tapepack.py --unpack reels.inc build/host/reels.bin
 cc -O2 -Wall -I../base/include -Idsp tests/tape_pack.c -o build/host/tape_pack
 build/host/tape_pack build/host/reels.bin
 # the reel bank's reference (tools/reelbank.py): the packer's shift, a bank built and checked, every rule that makes no bank
-# (the fixtures for the JavaScript need numpy: the project's python if it has it, else uv's, else the tests that need it are skipped)
+# (the fixtures for the JavaScript need numpy: the project's python if it has it, else uv's, else the tests that need it are
+# skipped; with BLOOM_STRICT=1, as the release's workflow sets, a test skipped for want of numpy or Node 22 fails instead)
 PYN=
 if [ -x ../base/.venv/bin/python ] && ../base/.venv/bin/python -c "import numpy" 2>/dev/null; then PYN=../base/.venv/bin/python
 elif command -v uv >/dev/null 2>&1 && uv run -q --with numpy python -c "import numpy" 2>/dev/null; then PYN="uv run -q --with numpy python"; fi
@@ -30,6 +31,9 @@ if command -v node >/dev/null 2>&1 && node -e 'process.exit(+process.versions.no
     $PYN tools/reelbank.py fixtures $B/js
     node tests/bank_js_test.mjs $B/js $B > $B/js/log.txt || { grep FAIL $B/js/log.txt; exit 1; }
     tail -1 $B/js/log.txt
+elif [ "${BLOOM_STRICT:-}" = 1 ]; then
+    echo "FAIL bank_js_test: not run (needs node 22 or later, and numpy for the fixtures; BLOOM_STRICT=1)"
+    exit 1
 else
     echo "bank_js_test: skipped (needs node 22 or later, and numpy for the fixtures)"
 fi
