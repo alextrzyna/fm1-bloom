@@ -189,7 +189,10 @@ const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gestur
 async function open(width = 1280, height = 1000, midi = { midi: "refuse" }, before = null) {
   const ctx = await browser.newContext({ viewport: { width, height } });
   await ctx.addInitScript(fakeMidi, midi);
-  if (before) await before(ctx);                 // (routes, before the page asks for anything)
+  // nothing here reaches the network: a request to anywhere but this computer is answered 404 here (the emulator asks
+  // the published site for its screen reader's words, and would speak differently once a release has them)
+  await ctx.route((u) => u.hostname !== "127.0.0.1", (route) => route.fulfill({ status: 404, body: "" }));
+  if (before) await before(ctx);                 // (routes, before the page asks for anything: they come first)
   const page = await ctx.newPage(), errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text() + (m.location()?.url ? " @ " + m.location().url : "")); });
@@ -943,11 +946,9 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
   await twoReels(page);
   const names = (await state(page)).reels.map((r) => r.name);
   await press(page, "#try-emu");
-  await page.waitForSelector("#link-ask", { state: "visible", timeout: 10000 }).catch(() => {});
-  await press(page, "#link-go");
   await linkDone(page, 30000);
-  check(await saidSoon("REELS LOADED 2") && /Loaded 2 reels/.test(await words(page)) && /emulator/.test(await words(page)),
-        "Try in the emulator: its screen reader says REELS LOADED 2", `${await said()}; ${await words(page)}`);
+  check(await saidSoon("REELS LOADED 2") && /Loaded 2 reels/.test(await words(page)) && /emulator/.test(await words(page)) && !(await page.locator("#link-ask").isVisible()),
+        "Try in the emulator: nothing is asked first (it is not an FM-1), and its screen reader says REELS LOADED 2", `${await said()}; ${await words(page)}`);
 
   await emu.bringToFront();
   const knobNames = await emu.evaluate(() => Object.keys(knobs));
@@ -1020,11 +1021,9 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
   if (emu) {
     await emu.waitForLoadState();
     const waiting = await words(page);
-    await emu.click("#go");
-    await page.waitForSelector("#link-ask", { state: "visible", timeout: 30000 }).catch(() => {});
-    await press(page, "#link-go");
-    await linkDone(page, 30000);
-    ok = emu.url() === EMU && /new tab/.test(waiting) && /Loaded 2 reels into the emulator/.test(await words(page));
+    await emu.click("#go");                      // (the person is in the emulator's tab now: the reels go in with nothing more pressed on the page)
+    await page.waitForFunction(() => /Loaded 2 reels into the emulator/.test(document.querySelector("#link-status").textContent), null, { timeout: 30000 }).catch(() => {});
+    ok = emu.url() === EMU && /new tab/.test(waiting) && /Loaded 2 reels into the emulator/.test(await words(page)) && !(await page.locator("#link-ask").isVisible());
     console.log(`     (${emu.url()}; "${waiting.trim()}")`);
   }
   check(ok && errors.length === 0, "no emulator running: Try in the emulator opens ../emu/, waits for it to be switched on, and loads", `${await words(page)} ${errors.join(" | ")}`);

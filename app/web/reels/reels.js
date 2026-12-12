@@ -988,7 +988,9 @@ function loadTo(where) {
     if (!f) throw linkTo(where).missing();
     const bytes = window.reelsPage.bank(), n = reels.length;
     if (!bytes) throw new LinkError("big", `${cap(THE[where])} holds ${fmt(ROOM)} bytes of reels, and these take more: wear them more, trim them, or take one off.`);
-    if (lk.asked[where]) return send(where, bytes, n);
+    // the emulator is not an FM-1: nothing there to lose, and the person is in its tab by now (switching it on), not
+    // here to press a second button. The FM-1 is asked about once.
+    if (where === "emu" || lk.asked[where]) return send(where, bytes, n);
     $("link-ask-text").textContent = `${cap(THE[where])} answered, with room for ${fmt(ROOM)} bytes of reels. While these ${reelWord(n)} load, ` +
       `${THE[where]} goes quiet and its keys do nothing for a moment, and the reels on it now are replaced by these. ` +
       `If the load is cut off partway, it is left with none of your reels: load again.` +
