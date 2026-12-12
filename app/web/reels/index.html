@@ -21,6 +21,7 @@
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }         /* (over the buttons' display: hidden is hidden) */
 body { background: var(--ground); color: var(--ink); margin: 0; padding-inline: 16px; padding-block: 28px 48px;
        font: 400 16px/1.55 "Barlow", "Helvetica Neue", Arial, sans-serif; }
 .skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--ground); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 2; }
@@ -92,7 +93,9 @@ button.main, .btn.main { background: var(--accent); color: var(--on-accent); bor
 #reels li[aria-current="true"] .slot { color: var(--accent); }
 #reels li .acts { display: flex; gap: .2rem; }
 #reels li .acts button { min-height: 2rem; min-width: 2rem; padding: 0 .4rem; justify-content: center; border-color: var(--rule); }
-#reels:empty { display: none; }
+#reels:empty, #reels:empty + #reels-why { display: none; }
+#reels-why { margin: -.4rem 0 1rem; }
+#clear-store { margin-top: .6rem; }
 .load { margin: 0 0 1rem; }
 #load-why { margin: .5rem 0 0; font-size: .9rem; color: var(--muted); }
 .tape.over #load-why { color: var(--ink); }
@@ -189,7 +192,9 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
       <div class="meter" id="meter" role="meter" aria-valuemin="0" aria-valuemax="155432" aria-valuenow="0" aria-label="Bytes used of the tape"></div>
       <p id="meter-text" class="num"></p>
       <p id="meter-left" class="num"></p>
-      <ol id="reels" aria-label="The reels, in the order the FM-1's REEL knob finds them"></ol>
+      <ol id="reels" aria-label="The reels, in the order the FM-1's REEL knob finds them" aria-describedby="reels-why"></ol>
+      <p id="reels-why" class="small">The numbers are REEL on the FM-1: 0 to 5 are the films, 6 to 13 the eight places for
+        your reels, in this order.</p>
       <div class="load">
         <button type="button" class="main" id="load" disabled>Load onto the FM-1</button>
         <p id="load-why"></p>
@@ -199,7 +204,9 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
           <button type="button" id="save-file">Save to a file</button>
           <label class="btn">Open a file<input type="file" id="open-file" accept=".bloomreels"></label>
         </div>
-        <p class="small">The reels are kept in this browser, with the sounds they were made from. A file keeps them anywhere.</p>
+        <p class="small">The reels are kept in this browser, each with its trimmed sound and a second either side of it, so a
+          rate or depth changed later is made from the sound, not the worn copy. A file keeps them anywhere.</p>
+        <button type="button" id="clear-store" hidden>Clear what this browser kept</button>
       </div>
     </section>
 

@@ -112,6 +112,43 @@ const rms = (a) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
           `${got.length} samples, largest difference ${most}${most === 0 ? " (exactly the same)" : ""}`);
   }
 
+  // while a reel is being made again (a trim moved), it is not ready and there is no bank; then the bank holds what the
+  // page says: half rate, its depth, its name, its samples, the cuts at round((cut - t0) * rate) of the reel's own
+  await page.click('label:has(input[name=rate][value="2"])');
+  await page.waitForTimeout(150);
+  {
+    const seen = await page.evaluate(async () => {
+      const el = document.getElementById("trim-l"), out = [], t0 = performance.now();
+      el.focus();
+      for (let k = 0; k < 10; k++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      while (performance.now() - t0 < 4000) {
+        const s = window.reelsPage.state();
+        out.push([s.ready, window.reelsPage.bank() === null]);
+        if (s.ready && performance.now() - t0 > 600) break;
+        await new Promise((ok) => setTimeout(ok, 5));
+      }
+      return out;
+    });
+    const stale = seen.filter(([ready]) => !ready);
+    check(stale.length > 0 && stale.every(([, none]) => none) && seen[seen.length - 1][0],
+          "a reel being made again (its trim moved): not ready, no bank, then ready", `${stale.length} of ${seen.length} looks not ready`);
+  }
+  await settle(page, 1);
+  {
+    const got = await page.evaluate(async () => {
+      const { checkBank } = await import("./bank.js");
+      const b = window.reelsPage.bank(), s = window.reelsPage.state();
+      return { slot: b && checkBank(b)[0], s };
+    });
+    const r = got.s.reels[0], rate = 14706 / 2, want = [0];
+    for (const c of (r.cuts || []).slice().sort((a, b) => a - b)) { const v = Math.round((c - r.t0) * rate); if (v > want[want.length - 1] && v < r.samples) want.push(v); }
+    const g = got.slot;
+    check(g && r.t0 > 0.05 && g.rate === 2 && r.rate === 2 && g.shift === r.shift && g.name === r.name && g.mulaw.length === r.samples &&
+          JSON.stringify(g.slices) === JSON.stringify(want) && JSON.stringify(r.slices) === JSON.stringify(want) && want.length === 3,
+          "after a trim at half rate: the bank's reel is the page's (rate, depth, name, samples, the cuts' starts)",
+          g ? `bank ${g.name}/${g.rate}/${g.shift}/${g.mulaw.length} ${JSON.stringify(g.slices)}; page t0 ${r.t0} want ${JSON.stringify(want)}` : "no bank");
+  }
+
   await page.setInputFiles("#file", three);
   await settle(page, 2);
   await page.screenshot({ path: `${SHOTS}/session-two.png`, fullPage: true });
@@ -153,6 +190,77 @@ const rms = (a) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
   const said = await page.textContent("#alert");
   check(said.includes("cannot be read"), "a text file named .wav: it cannot be read", said);
   check(errors.length === 0, "no errors in the whole session", errors.join(" | "));
+  await ctx.close();
+}
+
+// ---------------------------------------------------------------- a reels file and a kept library that are not right
+// a .bloomreels (store.js's format) of these reels, each with 0.5 s of a tone at 48 kHz unless it says otherwise
+function reelsFile(name, reels) {
+  const pcms = reels.map((r) => r.pcm || Int16Array.from({ length: 24000 }, (_, i) => Math.round(8000 * Math.sin(i / 10))));
+  const meta = { version: 1, selected: 0, reels: reels.map((r, i) => ({ name: "REEL", rate: 1, shift: 0, gain: 0, normalise: true, fadeIn: 3, fadeOut: 20,
+    auto: true, t0: 0, t1: 0.5, cuts: [], ...r, pcm: undefined, src: { rate: 48000, n: pcms[i].length, ...(r.src || {}) } })) };
+  let json = Buffer.from(JSON.stringify(meta));
+  if (json.length & 1) json = Buffer.concat([json, Buffer.from(" ")]);
+  const head = Buffer.alloc(16);
+  head.write("BLOOMREELS", 0); head[10] = 1; head.writeUInt32LE(json.length, 12);
+  const path = `${WORK}/${name}`;
+  writeFileSync(path, Buffer.concat([head, json, ...pcms.map((p) => Buffer.from(p.buffer, p.byteOffset, p.byteLength))]));
+  return path;
+}
+{
+  const { page, ctx, errors } = await open();
+  await page.setInputFiles("#open-file", reelsFile("bad.bloomreels", [
+    { name: "hello!" }, { name: "DEPTH", shift: 1 }, { name: "RATE", rate: 4 },
+    { name: "TIMES", t0: 3, t1: -1, cuts: ["x", 0.2, null, 9] }, { name: "FAST", src: { rate: 100 } }]));
+  await page.waitForFunction(() => { const s = window.reelsPage.state(); return s.reels.length > 0 && s.ready; }, null, { timeout: 10000 }).catch(() => {});
+  const s = await state(page), words = (await page.textContent("#alert")) + " " + (await page.textContent("#note"));
+  check(errors.length === 0 && s.reels.map((r) => r.name).join() === "HELLO,DEPTH,RATE,TIMES" &&
+        s.reels.every((r) => [1, 2, 3].includes(r.rate) && [0, 2, 3, 4].includes(r.shift) && r.ready) && await page.evaluate(() => window.reelsPage.bank() !== null),
+        "a reels file with a bad name, depth, rate, times and rate of sound: put right or left out, and a bank made",
+        `${s.reels.map((r) => r.name + "/" + r.rate + "/" + r.shift).join(", ")} ${errors.join(" | ")}`);
+  check(/DEPTH/.test(words) && /RATE/.test(words) && /FAST/.test(words), "and it says what it put right and what it left out", words);
+  const n = s.reels.length;
+  await page.setInputFiles("#file", three);
+  await page.waitForFunction((n) => window.reelsPage.state().reels.length === n + 1 && window.reelsPage.state().ready, n, { timeout: 10000 }).catch(() => {});
+  check(errors.length === 0 && (await state(page)).reels.length === n + 1, "the page still takes a sound after it", errors.join(" | "));
+  await ctx.close();
+}
+for (const [what, value] of [
+  ["a kept reel with a bad rate, depth, name and times, and one with no sound", "reels"],
+  ["a kept library that is not one at all", "junk"]]) {
+  const { page, ctx, errors } = await open();
+  await page.evaluate((value) => new Promise((ok, no) => {
+    const q = indexedDB.open("bloom-reels", 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("library");
+    q.onsuccess = () => {
+      const pcm = Int16Array.from({ length: 24000 }, (_, i) => Math.round(8000 * Math.sin(i / 10)));
+      const v = value === "junk" ? "not a library" : { version: 1, selected: 9, reels: [
+        { name: "bad!", rate: 4, shift: 1, gain: "x", normalise: true, fadeIn: 3, fadeOut: 20, auto: true, t0: -5, t1: 99, cuts: ["a", 0.2], src: { rate: 48000, pcm } },
+        { name: "NONE", rate: 1, shift: 0, t0: 0, t1: 1, cuts: [], src: { rate: 1, pcm: [1, 2] } }] };
+      const t = q.result.transaction("library", "readwrite");
+      t.objectStore("library").put(v, "now");
+      t.oncomplete = () => { q.result.close(); ok(); };
+      t.onerror = () => no(t.error);
+    };
+  }), value);
+  await page.reload();
+  await page.waitForFunction(() => window.reelsPage && window.reelsPage.state().preview !== "loading" && window.reelsPage.state().ready, null, { timeout: 10000 }).catch(() => {});
+  const s = await state(page), words = (await page.textContent("#alert")) + " " + (await page.textContent("#note"));
+  let offer = true;
+  if (value === "junk") {                        // the offer to clear it, taken: then it is gone and new reels are kept
+    offer = await page.locator("#clear-store").isVisible().catch(() => false);
+    if (offer) {
+      await page.click("#clear-store");
+      await page.waitForFunction(() => document.getElementById("note").textContent.startsWith("Cleared"), null, { timeout: 5000 }).catch(() => {});
+      offer = (await page.textContent("#note")).startsWith("Cleared") && !(await page.locator("#clear-store").isVisible());
+    }
+  }
+  await page.setInputFiles("#file", three);
+  await page.waitForFunction((n) => window.reelsPage.state().reels.length === n + 1 && window.reelsPage.state().ready, s.reels.length, { timeout: 10000 }).catch(() => {});
+  const after = await state(page);
+  check(errors.length === 0 && after.reels.length === s.reels.length + 1 && after.reels.every((r) => r.ready) && words.trim().length > 0 && offer &&
+        (value === "junk" ? s.reels.length === 0 : s.reels.length === 1 && s.reels[0].name === "BAD"),
+        `${what}: the page loads, says so, and works`, `${s.reels.map((r) => r.name + "/" + r.rate + "/" + r.shift).join(", ")}; "${words.trim()}"; ${errors.join(" | ")}`);
   await ctx.close();
 }
 

@@ -13,6 +13,7 @@
 // in order.
 
 const DB = "bloom-reels", STORE = "library", KEY = "now", MARGIN = 1;
+const MOST = 80 * 48000;                         // more samples than a kept sound can have (audio.js KEEP, the margin, 48 kHz)
 const MAGIC = "BLOOMREELS", VERSION = 1;
 
 // a reel as it is kept: its sound cut to its trim and the margin, its times moved to match, its samples 16-bit
@@ -27,11 +28,23 @@ export function keepable(r) {
            auto: r.auto, t0: r.t0 - off, t1: r.t1 - off, cuts: r.cuts.map((c) => c - off), src: { rate, pcm } };
 }
 
-// a kept reel back as samples to work with (a file's too)
+// a kept reel back as samples to work with (a file's too), or null if its sound is not one (a rate the browser cannot
+// play, no samples, too many). Its other fields are as they were kept: reels.js checks them (the store and a file are
+// the person's, and may hold anything).
 function workable(k) {
+  const src = k && typeof k === "object" ? k.src : null, rate = src && src.rate;
+  if (!(Number.isFinite(rate) && rate >= 3000 && rate <= 48000) || !(src.pcm instanceof Int16Array) || src.pcm.length < 1 || src.pcm.length > MOST)
+    return null;
   const pcm = new Float32Array(k.src.pcm.length);
   for (let i = 0; i < pcm.length; i++) pcm[i] = k.src.pcm[i] / 32767;
-  return { ...k, cuts: k.cuts.slice(), src: { rate: k.src.rate, pcm } };
+  return { ...k, src: { rate: k.src.rate, pcm } };
+}
+const nameOf = (k) => String((k && typeof k === "object" && k.name) || "a reel");
+// kept reels -> {reels: the ones with a sound, left: the names of the others}
+function sort(list) {
+  const reels = [], left = [];
+  for (const k of list) { const w = workable(k); if (w) reels.push(w); else left.push(nameOf(k)); }
+  return { reels, left };
 }
 
 function open() {
@@ -50,13 +63,21 @@ function ask(db, mode, f) {
   });
 }
 
-// {reels, selected} as last saved, or null
+// {reels, left, selected} as last saved (left: the names of reels whose sound could not be used), or null. Throws an
+// Error with `unreadable` set if what is kept is not a library at all, and a plain one if the browser keeps nothing.
 export async function loadLibrary() {
   const db = await open();
-  try {
-    const v = await ask(db, "readonly", (s) => s.get(KEY));
-    return v ? { reels: v.reels.map(workable), selected: v.selected } : null;
-  } finally { db.close(); }
+  let v;
+  try { v = await ask(db, "readonly", (s) => s.get(KEY)); } finally { db.close(); }
+  if (v === undefined) return null;
+  if (!v || typeof v !== "object" || !Array.isArray(v.reels)) throw Object.assign(new Error("not a library"), { unreadable: true });
+  return { ...sort(v.reels), selected: v.selected };
+}
+
+// what is kept, gone (when it cannot be read)
+export async function clearLibrary() {
+  const db = await open();
+  try { await ask(db, "readwrite", (s) => s.delete(KEY)); } finally { db.close(); }
 }
 
 export async function saveLibrary(reels, selected) {
@@ -84,7 +105,7 @@ export function toFile(reels, selected) {
   return new Blob(parts, { type: "application/octet-stream" });
 }
 
-// a .bloomreels file -> {reels, selected}; throws an Error in words if it is not one
+// a .bloomreels file -> {reels, left, selected}; throws an Error in words if it is not one
 export async function fromFile(file) {
   const b = new Uint8Array(await file.arrayBuffer()), dv = new DataView(b.buffer);
   const bad = () => new Error(`${file.name} is not a reels file.`);
@@ -93,14 +114,16 @@ export async function fromFile(file) {
   const n = dv.getUint32(12, true);
   let meta;
   try { meta = JSON.parse(new TextDecoder().decode(b.subarray(16, 16 + n))); } catch (e) { throw bad(); }
+  if (!meta || !Array.isArray(meta.reels)) throw bad();
   let at = 16 + n;
-  const reels = [];
-  for (const m of meta.reels || []) {
-    if (at + 2 * m.src.n > b.length) throw bad();
-    const pcm = new Int16Array(m.src.n);
-    for (let i = 0; i < pcm.length; i++) pcm[i] = dv.getInt16(at + 2 * i, true);
-    at += 2 * m.src.n;
-    reels.push(workable({ ...m, src: { rate: m.src.rate, pcm } }));
+  const kept = [];
+  for (const m of meta.reels) {                  // (a count that is wrong leaves the rest nowhere to start: not a file)
+    const c = m && m.src && m.src.n;
+    if (!(Number.isInteger(c) && c >= 0 && c <= MOST) || at + 2 * c > b.length) throw bad();
+    const pcm = new Int16Array(c);
+    for (let i = 0; i < c; i++) pcm[i] = dv.getInt16(at + 2 * i, true);
+    at += 2 * c;
+    kept.push({ ...m, src: { rate: m.src.rate, pcm } });
   }
-  return { reels, selected: meta.selected ?? 0 };
+  return { ...sort(kept), selected: meta.selected };
 }

@@ -14,7 +14,7 @@
 // -> how loud the preview sounds now, loader: a function (bank bytes) the Load button calls, once there is one}.
 import { buildBank, reelSize, mulaw, autoSlices, bankRoom } from "./bank.js";
 import { decodeFile, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
-import { loadLibrary, saveLibrary, toFile, fromFile } from "./store.js";
+import { loadLibrary, saveLibrary, clearLibrary, toFile, fromFile } from "./store.js";
 
 const ROOM = bankRoom(false), HEAD = 720, MOST_REELS = 8, MOST_SLICES = 16;
 const KEYS = "awsedftgyhujkolp";                 // a piano's keys on a computer's: a semitone, a slice
@@ -31,9 +31,37 @@ let built = null, used = HEAD, over = 0, heard = null;     // the bank as it sta
 
 // ---- a reel ------------------------------------------------------------------------------------------------------
 
+// a reel of a sound (src: {pcm, rate}); o: settings to start from, checked already (fromKept), of these only
 function newReel(src, name, o = {}) {
-  return Object.assign({ id: nextId++, name, src, t0: 0, t1: src.pcm.length / src.rate, gain: 0, normalise: true, fadeIn: 3, fadeOut: 20,
-                         rate: 1, shift: 0, cuts: [], auto: true }, o, { film: null, x: null, mu: null, size: 0, starts: [0], making: 0 });
+  const r = { t0: 0, t1: src.pcm.length / src.rate, gain: 0, normalise: true, fadeIn: 3, fadeOut: 20, rate: 1, shift: 0, cuts: [], auto: true };
+  for (const k of Object.keys(r)) if (k in o) r[k] = o[k];
+  return Object.assign(r, { id: nextId++, name, src, film: null, x: null, mu: null, size: 0, starts: [0], making: 0 });
+}
+
+// a reel kept in the browser or a file (store.js: its sound checked, nothing else) -> a reel, each setting that is not
+// one the page makes put back to its start and named in `fixed`
+function fromKept(k, fixed) {
+  const dur = k.src.pcm.length / k.src.rate, said = [], num = (v) => typeof v === "number" && Number.isFinite(v);
+  const pick = (v, ok, dflt, what) => { if (ok(v)) return v; said.push(what); return dflt; };
+  const raw = typeof k.name === "string" ? k.name : "", name = cleanName(raw).trim();
+  if (name !== raw.trim()) said.push("its name");
+  const o = {
+    rate: pick(k.rate, (v) => [1, 2, 3].includes(v), 1, "its rate"),
+    shift: pick(k.shift, (v) => [0, 2, 3, 4].includes(v), 0, "its depth"),
+    gain: pick(k.gain, (v) => num(v) && v >= -18 && v <= 12, 0, "its gain"),
+    fadeIn: pick(k.fadeIn, (v) => num(v) && v >= 0 && v <= 300, 3, "its fade in"),
+    fadeOut: pick(k.fadeOut, (v) => num(v) && v >= 0 && v <= 500, 20, "its fade out"),
+    normalise: pick(k.normalise, (v) => typeof v === "boolean", true, "its normalising"),
+    auto: pick(k.auto, (v) => typeof v === "boolean", true, "its cuts"),
+  };
+  if (num(k.t0) && num(k.t1) && k.t0 >= 0 && k.t1 <= dur && k.t1 - k.t0 >= 0.01) { o.t0 = k.t0; o.t1 = k.t1; }
+  else { o.t0 = 0; o.t1 = dur; said.push("its trim"); }
+  const cuts = Array.isArray(k.cuts) ? k.cuts : [];
+  o.cuts = [...new Set(cuts.filter((c) => num(c) && c > o.t0 + 0.005 && c < o.t1 - 0.005))].sort((a, b) => a - b).slice(0, MOST_SLICES - 1);
+  if (!Array.isArray(k.cuts) || o.cuts.length !== cuts.length) { if (!said.includes("its cuts")) said.push("its cuts"); }
+  const r = newReel(k.src, name, o);
+  if (said.length) fixed.push(`${nameOf(r, reels.length)} (${said.join(", ")})`);
+  return r;
 }
 const reelRate = (r) => FILM_RATE / r.rate;
 const seconds = (r) => (r.mu ? r.mu.length / reelRate(r) : r.t1 - r.t0);
@@ -62,11 +90,13 @@ function silenceCuts(r) {
 
 // rate, gain, normalise or fades changed: the reel's samples, its mu-law, its starts, its size
 function derive(r) {
+  if (r.making) return;                          // (remake derives it when its new samples come)
   r.x = shape(toReelRate(r.film, r.rate), reelRate(r), r);
   r.mu = mulaw(r.x);
   restart(r);
 }
 function restart(r) {                            // the cuts as the bank's starts: rising, inside the reel, 16 at most
+  if (r.making) return;                          // (not the new trim's starts on the old trim's samples: remake does it)
   const n = r.mu.length, s = [0];
   for (const c of r.cuts.slice().sort((a, b) => a - b)) {
     const v = Math.round((c - r.t0) * reelRate(r));
@@ -91,7 +121,8 @@ function layout() {
   }
   return pv;
 }
-const allMade = () => reels.length > 0 && reels.every((r) => r.mu);
+const made = (r) => !!r.mu && !r.making;          // (while it is made again its samples are the old trim's)
+const allMade = () => reels.length > 0 && reels.every(made);
 
 // ---- what the page shows -----------------------------------------------------------------------------------------
 
@@ -124,7 +155,7 @@ function drawMeter() {
     seg((i % 2 ? "b" : "a") + (i === sel ? " sel" : ""), at, r.size, nameOf(r, i));
     at += r.size;
   });
-  if (over) seg("past", ROOM, over, "over");
+  if (over) seg("past", ROOM, over);              // (the words below say by how much)
   const end = document.createElement("div");
   end.className = "end"; end.style.left = `calc(${pc(ROOM)} - 2px)`;
   if (over) m.append(end);
@@ -231,8 +262,11 @@ function drawWave(marks = true) {
   $("out-l").style.left = "0"; $("out-l").style.width = pc(r.t0);
   $("out-r").style.left = pc(r.t1); $("out-r").style.right = "0";
   $("trim-l").style.left = pc(r.t0); $("trim-r").style.left = pc(r.t1);
-  $("trim-l").setAttribute("aria-valuetext", `starts at ${r.t0.toFixed(2)} s`);
-  $("trim-r").setAttribute("aria-valuetext", `ends at ${r.t1.toFixed(2)} s`);
+  for (const [id, t, word] of [["trim-l", r.t0, "starts at"], ["trim-r", r.t1, "ends at"]]) {
+    const el = $(id);
+    el.setAttribute("aria-valuemin", "0"); el.setAttribute("aria-valuemax", dur.toFixed(2)); el.setAttribute("aria-valuenow", t.toFixed(2));
+    el.setAttribute("aria-valuetext", `${word} ${t.toFixed(2)} s`);
+  }
   $("lengths").textContent = `${secs(r.t1 - r.t0)} of ${secs(dur)}`;
   drawCuts(r, pc);
 }
@@ -250,6 +284,8 @@ function drawCuts(r, pc) {
       d.dataset.i = i;
       d.setAttribute("role", "slider");
       d.setAttribute("aria-label", `Slice ${n} starts`);
+      d.setAttribute("aria-valuemin", "0"); d.setAttribute("aria-valuemax", (r.t1 - r.t0).toFixed(2));
+      d.setAttribute("aria-valuenow", (t - r.t0).toFixed(2));
       d.setAttribute("aria-valuetext", `${(t - r.t0).toFixed(2)} s in`);
       cutControls(d, r, i);
     }
@@ -308,8 +344,10 @@ function trimControls() {
     update();
     remake(r);
   };
-  const setL = (t) => { const r = reels[sel]; r.t0 = Math.max(0, Math.min(t, r.t1 - 0.02)); drawWave(); };
-  const setR = (t) => { const r = reels[sel]; r.t1 = Math.min(r.src.pcm.length / r.src.rate, Math.max(t, r.t0 + 0.02)); drawWave(); };
+  // a trim moved: the reel is not made until remake has its new samples (making counts up, so a remake begun before
+  // this move is not taken either)
+  const setL = (t) => { const r = reels[sel]; r.making++; r.t0 = Math.max(0, Math.min(t, r.t1 - 0.02)); drawWave(); };
+  const setR = (t) => { const r = reels[sel]; r.making++; r.t1 = Math.min(r.src.pcm.length / r.src.rate, Math.max(t, r.t0 + 0.02)); drawWave(); };
   for (const [el, set, key] of [[$("trim-l"), setL, "t0"], [$("trim-r"), setR, "t1"]]) {
     drag(el, set, done);
     el.addEventListener("keydown", (e) => {
@@ -346,12 +384,12 @@ function waveControls() {
 function editorControls() {
   let frame = 0;
   const later = (f) => { cancelAnimationFrame(frame); frame = requestAnimationFrame(f); };
-  const set = (k, v, how) => { const r = reels[sel]; if (!r) return; r[k] = v; if (r.mu) later(() => { how(r); update(); }); else update(); };
+  const set = (k, v, how) => { const r = reels[sel]; if (!r) return; r[k] = v; if (made(r)) later(() => { how(r); update(); }); else update(); };
   $("name").addEventListener("input", () => {
     const el = $("name"), at = el.selectionStart, v = cleanName(el.value);
     if (v !== el.value) { el.value = v; el.setSelectionRange(Math.min(at, v.length), Math.min(at, v.length)); }
     reels[sel].name = v;
-    if (reels[sel].mu) restart(reels[sel]);
+    if (made(reels[sel])) restart(reels[sel]);
     update();
   });
   $("name").addEventListener("blur", () => { reels[sel] && ($("name").value = reels[sel].name = reels[sel].name.trimEnd()); update(); });
@@ -361,14 +399,14 @@ function editorControls() {
   $("normalise").addEventListener("change", (e) => set("normalise", e.target.checked, derive));
   for (const el of document.querySelectorAll("input[name=rate]")) el.addEventListener("change", () => set("rate", +el.value, derive));
   for (const el of document.querySelectorAll("input[name=depth]")) el.addEventListener("change", () => set("shift", +el.value, restart));
-  $("cut-silence").addEventListener("click", () => { const r = reels[sel]; if (!r.film) return; r.auto = true; r.cuts = silenceCuts(r); restart(r); update(); });
-  $("cut-clear").addEventListener("click", () => { const r = reels[sel]; r.cuts = []; r.auto = false; if (r.mu) restart(r); update(); });
+  $("cut-silence").addEventListener("click", () => { const r = reels[sel]; if (!r.film || r.making) return; r.auto = true; r.cuts = silenceCuts(r); restart(r); update(); });
+  $("cut-clear").addEventListener("click", () => { const r = reels[sel]; r.cuts = []; r.auto = false; if (made(r)) restart(r); update(); });
   $("cut-add").addEventListener("click", () => {    // a cut in the middle of the longest slice
     const r = reels[sel], ts = [r.t0, ...r.cuts.slice().sort((a, b) => a - b), r.t1];
     let at = 0;
     for (let i = 1; i + 1 < ts.length; i++) if (ts[i + 1] - ts[i] > ts[at + 1] - ts[at]) at = i;
     r.cuts.push((ts[at] + ts[at + 1]) / 2); r.auto = false; r.cuts.sort((a, b) => a - b);
-    if (r.mu) restart(r);
+    if (made(r)) restart(r);
     update();
   });
   $("oneshot").addEventListener("change", () => setting(TP_ONESHOT, $("oneshot").checked ? 127 : 0));
@@ -416,8 +454,9 @@ async function loadPreview() {
   update(false);
 }
 
-function intoMain(bytes) {                       // a bank into this thread's TAPE: the reels it found there
+function intoMain(bytes) {                       // a bank into this thread's TAPE: the reels it found there (0: none, or too long)
   const ex = pv.ex, p = ex.pv_scratch(bytes.length);
+  if (!p) return 0;
   new Uint8Array(ex.memory.buffer, p, bytes.length).set(bytes);
   return ex.pv_bank(p, bytes.length);
 }
@@ -510,6 +549,7 @@ function render(frames, { reel = sel, note = FIRST_NOTE, vel = 127, bank = heard
   ex.pv_reset();
   ex.pv_on(reel, note, vel);
   const p = ex.pv_scratch(4 * CH);
+  if (!p) return null;
   for (let x = 0; x < frames; x += CH) {
     const n = Math.min(CH, frames - x);
     ex.pv_render(p, n);
@@ -621,11 +661,20 @@ function changed() {
   }, 600);
 }
 
-function take(lib) {
-  reels = lib.reels.slice(0, MOST_REELS).map((k) => newReel(k.src, cleanName(k.name), k));
-  sel = reels.length ? Math.min(Math.max(0, lib.selected | 0), reels.length - 1) : -1;
+// a library (store.js) in place of the reels here: what had to be put right, or left out, said in words
+function take(lib, from) {
+  const fixed = [], left = lib.left.slice();
+  reels = [];
+  for (const k of lib.reels) {
+    if (reels.length >= MOST_REELS) { left.push(String(k.name || "a reel")); continue; }
+    reels.push(fromKept(k, fixed));
+  }
+  const s = Number.isInteger(lib.selected) ? lib.selected : 0;
+  sel = reels.length ? Math.min(Math.max(0, s), reels.length - 1) : -1;
   update();
   reels.forEach(remake);
+  say(left.length ? `Left out of ${from}: ${left.join(", ")} (its sound could not be used, or there were more than eight).` : "",
+      fixed.length ? `Put right from ${from}: ${fixed.join("; ")}.` : "");
 }
 
 function keepControls() {
@@ -644,9 +693,13 @@ function keepControls() {
     try {
       const lib = await fromFile(f);
       if (reels.length && !confirm(`Open ${f.name}? Its ${lib.reels.length} reels take the place of the ${reels.length} here.`)) return;
-      take(lib);
-      say("", `Opened ${f.name}.`);
+      take(lib, f.name);
+      if (!$("alert").textContent && !$("note").textContent) say("", `Opened ${f.name}.`);
     } catch (e) { say(e.message); }
+  });
+  $("clear-store").addEventListener("click", async () => {
+    try { await clearLibrary(); $("clear-store").hidden = true; restoring = false; say("", "Cleared. New reels are kept from now on."); if (reels.length) changed(); }
+    catch (e) { say(`It could not be cleared (${e.message}).`); }
   });
   $("load").addEventListener("click", () => { const b = window.reelsPage.bank(); if (b && window.reelsPage.loader) window.reelsPage.loader(b); });
 }
@@ -658,8 +711,9 @@ window.reelsPage = {
   bank: () => (allMade() && built ? built.slice() : null),
   state: () => ({
     reels: reels.map((r, i) => ({ name: nameOf(r, i), rate: r.rate, shift: r.shift, bits: BITS[r.shift], seconds: seconds(r),
-                                  samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: !!r.mu })),
-    selected: sel, used, room: ROOM, over, ready: reels.every((r) => r.mu), saved, preview: pv.status }),
+                                  samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: made(r),
+                                  t0: r.t0, t1: r.t1, cuts: r.cuts.slice() })),
+    selected: sel, used, room: ROOM, over, ready: reels.every(made), saved, preview: pv.status }),
   render, level, loader: null,
 };
 
@@ -668,8 +722,14 @@ update(false);
 loadPreview();
 try {
   const lib = await loadLibrary();
-  if (lib && lib.reels.length) take(lib);
+  if (lib && (lib.reels.length || lib.left.length)) take(lib, "what this browser kept");
+  restoring = false;
 } catch (e) {
-  say("", "This browser keeps nothing between visits here: save your reels to a file.");
+  if (e.unreadable) {                            // (kept as it is until the person clears it: nothing written over it)
+    say("What this browser kept of your reels cannot be read. Clear it to keep new ones here; a reels file you saved still opens.");
+    $("clear-store").hidden = false;
+  } else {
+    restoring = false;
+    say("", "This browser keeps nothing between visits here: save your reels to a file.");
+  }
 }
-restoring = false;
