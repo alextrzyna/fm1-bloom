@@ -40,6 +40,7 @@ const cleanName = (s) => s.toUpperCase().replace(/[^A-Z0-9 ]/g, "").replace(/^ +
 
 let reels = [], sel = -1, nextId = 1;
 let built = null, used = HEAD, over = 0, heard = null;     // the bank as it stands; what the preview has
+let faulty = false;                                         // TAPE here would not read the bank this page built
 
 // ---- a reel ------------------------------------------------------------------------------------------------------
 
@@ -243,12 +244,13 @@ function drawList() {
 }
 
 function drawLoad() {
-  const why = $("load-why"), none = over > 0 || !allMade();
+  const why = $("load-why"), none = over > 0 || !allMade() || faulty;
   $("load").disabled = none || lk.busy || !hasMidi();
   $("try-emu").disabled = none || lk.busy;
   if (!reels.length) why.textContent = "Bring a sound first.";
   else if (over) why.textContent = `Over the end of the tape by ${fmt(over)} bytes: it loads once it fits.`;
   else if (!allMade()) why.textContent = "A reel is still being made…";
+  else if (faulty) why.textContent = "This page's own TAPE would not read the bank it made (a fault in this page), so it is not loaded.";
   else why.textContent = "";
   drawLink();
 }
@@ -507,7 +509,8 @@ function intoMain(bytes) {                       // a bank into this thread's TA
 function hear(bytes) {
   if (bytes === heard) return;
   heard = bytes;
-  const r = reels[sel];
+  const was = faulty, r = reels[sel];
+  faulty = false;
   if (!bytes) {
     if (r && r.mu && pv.status === "ready") $("pv-status").textContent = "This reel alone is longer than the whole tape: wear it more, or trim it, to hear it.";
     return;
@@ -515,7 +518,9 @@ function hear(bytes) {
   if (pv.ex) {
     const want = reels.filter((x, i) => x.mu && (built || i === sel)).length, got = intoMain(bytes);
     $("pv-status").textContent = got === want ? "" : `TAPE would not read this bank (it found ${got} of ${want} reels): a fault in this page.`;
+    faulty = !!built && got !== want;              // (then it is not offered to the FM-1 or the emulator)
   }
+  if (faulty !== was) drawLoad();
   if (pv.node) pv.node.port.postMessage({ type: "bank", bytes: bytes.slice() });
 }
 
@@ -825,7 +830,8 @@ function loadTo(where) {
     if (!bytes) throw new LinkError("big", `${cap(THE[where])} holds ${fmt(ROOM)} bytes of reels, and these take more: wear them more, trim them, or take one off.`);
     if (lk.asked[where]) return send(where, bytes, n);
     $("link-ask-text").textContent = `${cap(THE[where])} answered, with room for ${fmt(ROOM)} bytes of reels. While these ${reelWord(n)} load, ` +
-      `${THE[where]} goes quiet and its keys do nothing for a moment, and the reels on it now are replaced by these.`;
+      `${THE[where]} goes quiet and its keys do nothing for a moment, and the reels on it now are replaced by these. ` +
+      `If the load is cut off partway, it is left with none of your reels: load again.`;
     lk.waiting = where;
     return "";
   });
@@ -1111,6 +1117,7 @@ async function arcTake(file) {
   const it = arc.it, v = arc.v, n = ++arc.load, mine = () => arc.v === v && arc.load === n;
   if (!it) return;
   arcStop();
+  drawSound();                                   // (a fetch it stopped: its "Fetching…" and its Stop drawn away)
   const cut = `Cut the part you want with another program first.`;
   if (file.size > archive.TOO_BIG) return itemSay("", `${file.name} is too big to open here (${mb(file.size)}; ${mb(archive.TOO_BIG)} at most). ${cut}`);
   const wav = await wavSeconds(file);
@@ -1265,7 +1272,7 @@ function archiveControls() {
 
 window.reelsPage = {
   addAudio,
-  bank: () => (allMade() && built ? built.slice() : null),
+  bank: () => (allMade() && built && !faulty ? built.slice() : null),
   state: () => ({
     reels: reels.map((r, i) => ({ name: nameOf(r, i), rate: r.rate, shift: r.shift, bits: BITS[r.shift], seconds: seconds(r),
                                   samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: made(r),

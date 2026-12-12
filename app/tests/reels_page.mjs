@@ -77,14 +77,14 @@ function fakeMidi({ midi, room, ms, twins = false }) {
   //   with 6); deafBegin, deafDelete (begins, deletes never heard); loseBegin (that many begins done, their answers
   //   lost); loseDelete (one delete done, its answer lost); unheardData (that many data frames never heard); loseData
   //   ("mid" or "last": that frame's answer lost loseTimes times, the frame written the first time); readStatus (every
-  //   read and sum answered so); claims (the size it says its file has)
+  //   read and sum answered so); deafSum (sums never heard); claims (the size it says its file has)
   //   counted: begins, beginFrames (every begin heard, sent again or not), fresh (begins that started anew), resumed
   //   (begins that found the same write still open), deletes, statuses
   function device(name, tag) {
     const dev = { room, bank: new Uint8Array(0), busy: false, refuse: false, dropAfter: -1, dropAtCommit: false, lapseMs: 100, deaf: false,
       slowMs: 0, beginMs: 0, limit: Infinity, endAfter: -1, endAlways: false, loseCommit: false, readStatus: 0, claims: null,
       unheardCommit: 0, lapseAfter: ms ? ms * 5 / 3 : Infinity, last: 0, dataSix: false, deafBegin: false,
-      loseBegin: 0, loseDelete: false, deafDelete: false, unheardData: 0, loseData: "", loseTimes: 0,
+      loseBegin: 0, loseDelete: false, deafDelete: false, unheardData: 0, loseData: "", loseTimes: 0, deafSum: false,
       loading: false, frames: 0, begins: 0, beginFrames: 0, fresh: 0, resumed: 0, deletes: 0, statuses: [] };
     const heard = new Set();
     const input = { id: "fake-in" + tag, name, type: "input", state: "connected", connection: "open", onmidimessage: null,
@@ -115,6 +115,7 @@ function fakeMidi({ midi, room, ms, twins = false }) {
         const n = Math.min(b[7] | b[8] << 8, 256, dev.bank.length - off);
         return st(0, ...p32(off), ...dev.bank.subarray(off, off + n));
       }
+      if (op === 2 && dev.deafSum) return;
       if (op === 2) return dev.readStatus ? st(dev.readStatus) : st(0, ...p32(size), ...p32(crc32(dev.bank)));
       if (dev.loading && Date.now() - dev.last > dev.lapseAfter) { dev.loading = false; dev.bank = new Uint8Array(0); }   // (its five seconds)
       if ((op === 3 && dev.deafBegin) || (op === 6 && dev.deafDelete)) return;
@@ -588,6 +589,14 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   got = await fm1(() => ({ dev: Array.from(window.fm1.bank), st: window.fm1.statuses.slice() }));
   check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:lost") && got.st.slice(k0.n).includes("2:0") && /Loaded 2 reels/.test(await words(page)),
         "a commit done whose answer was lost: the FM-1's sum shows the bank there, and it says loaded", `${got.st.slice(-4).join(" ")}; ${await words(page)}`);
+  await fm1(() => { window.fm1.loseCommit = true; window.fm1.deafSum = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/may have loaded/.test(await txt(page, "#link-alert")) && /may have none/.test(await txt(page, "#link-alert")) &&
+        /Read from the FM-1/.test(await txt(page, "#link-alert")) && !/partway/.test(await txt(page, "#link-alert")),
+        "a commit's answer lost and then its sum unanswered: it may have loaded or not, and Read from the FM-1 says which", await words(page));
+  await fm1(() => { window.fm1.deafSum = false; });
+  await again("a commit's answer lost, its sum unanswered");
   k0 = await k();
   await fm1(() => { window.fm1.refuse = true; window.fm1.loseCommit = true; });
   await press(page, "#load");
@@ -651,7 +660,7 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   await fm1(() => { window.fm1.deafDelete = true; });
   await press(page, "#load");
   await linkDone(page);
-  check(/may still have its old reels/.test(await txt(page, "#link-alert")) && /REELS CLEARED/.test(await txt(page, "#link-alert")),
+  check(/may still have its old reels/.test(await txt(page, "#link-alert")) && /Read from the FM-1 to see what it holds/.test(await txt(page, "#link-alert")),
         "the load's first request never answered: it may still have its old reels, and how to tell", await words(page));
   await fm1(() => { window.fm1.deafDelete = false; });
   await again("the load's first request never answered");

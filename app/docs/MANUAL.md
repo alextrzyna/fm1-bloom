@@ -156,11 +156,11 @@ that is about thirteen seconds. Worn down to a third of the rate and four bits, 
 choose:
 
 - **Rate:** as the films (14.7 kHz, clear with the bright edge gone), half (7.4 kHz, a telephone) or a third (4.9 kHz,
-  through a wall). Half the rate takes half the tape for the same sound, a third takes a third.
+  through a wall). Half the rate takes about three fifths of the tape for the same sound, a third about two fifths.
 - **Depth:** 8 bits as the films, 6, 5, or 4 bits (grit in the quiet).
 
 The page shows how much of the tape is used, and plays each reel through the same code the FM-1 runs, so what you hear
-there is what the FM-1 plays. Lower and grainier is a sound in itself: it is also how more fits.
+there is what the FM-1 plays, before its room and its wow. Lower and grainier is a sound in itself: it is also how more fits.
 
 **Making a reel.** Bring a sound by choosing a file, recording from the microphone, or finding one in the Internet
 Archive (only items marked public domain or CC0 are offered). Trim it by dragging its ends, cut it into slices

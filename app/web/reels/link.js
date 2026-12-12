@@ -35,7 +35,7 @@
 //   what happens                                   what the person reads                       what the FM-1 holds
 //   all well (a clean pass)                        Loaded N reels                              the new reels
 //   the delete never answered (cable out)          did not answer; may still have its old      its old reels, or none
-//                                                  reels; REELS CLEARED means none             (if it heard)
+//                                                  reels, or none: Read from shows which       (if it heard)
 //   the delete's answer lost once or twice         Loaded (a delete again changes nothing)     the new reels
 //   the begin unheard (up to four times), or its   Loaded (the begin again answers the same)   the new reels
 //     answer lost once
@@ -53,6 +53,8 @@
 //                                                  pass that was not clean)
 //   the commit never heard                         stopped answering; has none of your reels   none
 //   the commit's answer lost                       Loaded (7 on the next send; the sum is it)  the new reels
+//   the commit's answer lost, the sum unanswered   stopped answering at the end: may have      the new reels, or none
+//                                                  loaded them, or none; Read from shows which
 //   a refusal's answer lost (7; no such sum)       at the second go: refused, or Loaded        none, or the new reels
 //   switched off and on mid-load (7, next 0)       Loaded, at the second go; "ended" if it     the new reels, or none
 //                                                  happens again
@@ -120,13 +122,17 @@ export function link(where) {
   }
   let loading = false, starting = false;         // (what "stopped answering" means depends on them)
   const dropped = () => starting ? new LinkError("dropped",
-    `${The} did not answer when the load began. It may still have its old reels; if its screen says REELS CLEARED, ` +
-      `it has none. ${where === "emu" ? "Keep its tab open and switched on" : "Check its USB cable"}, and try again.`) :
+    `${The} did not answer when the load began. It may still have its old reels, or none: press Read from ${the} to ` +
+      `see what it holds. ${where === "emu" ? "Keep its tab open and switched on" : "Check its USB cable"}, and try again.`) :
     new LinkError("dropped", where === "emu" ?
     `The emulator stopped answering${loading ? " partway through the load" : ""}. Keep its tab open and switched on, and try again.` :
     loading ? "The FM-1 stopped answering partway through the load. Five seconds after it last heard from this page it gives up the load, " +
       "and then has no reels of yours until they are loaded again. Check its USB cable and try again." :
       "The FM-1 stopped answering. Check its USB cable and try again.");
+  // the commit answered out of order (7) and then the sum unanswered: the bank may be there or not
+  const unsure = () => new LinkError("dropped", `${The} stopped answering at the very end of the load: it may have ` +
+    `loaded your reels, or may have none of yours. Press Read from ${the} to see what it holds. ` +
+    `${where === "emu" ? "Keep its tab open and switched on" : "Check its USB cable"}, and try again if they are not there.`);
   // the write gone on the FM-1 while it came (switched off and on with the cable in, or a begin or delete from another
   // page or tool): what came is erased
   const ended = () => new LinkError("ended", `${The} ended the load partway (switched off and on, or another page or tool used it), ` +
@@ -226,7 +232,9 @@ export function link(where) {
     }
     [st] = await step(d, COMMIT, [], p);
     if (st === 7) {                              // (out of order: sent again, its first answer lost, or the write gone)
-      const [s2, b2] = await op(d, SUM);
+      let s2, b2;
+      try { [s2, b2] = await op(d, SUM); }
+      catch (e) { throw e instanceof LinkError && e.why === "dropped" ? unsure() : e; }
       return !s2 && u32(b2, 0) === n && u32(b2, 4) === crc ? undefined : words(7);
     }
     if (st === 6 && !p.clean) return gaveUp();
