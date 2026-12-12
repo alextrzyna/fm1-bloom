@@ -4,3 +4,4 @@ app/web/*
 __pycache__/
 *.pyc
 .DS_Store
+app/web/reels/tape.wasm

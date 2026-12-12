@@ -28,6 +28,8 @@ This is version {{VERSION}}. You install it at your own risk, and the installer 
 
 - [Install](install/) it from Chrome or Edge, with the FM-1 connected by USB.
 - [Try it in the browser](emu/). It runs the same code as the FM-1, with sound.
+- Make [reels of your own](reels/) for the tape: a word, a phrase or a noise a key, trimmed, sliced and worn as you
+  choose, heard as the FM-1 will play them.
 - The [Manual](manual/) explains the screen, the controls, every sound and MIDI.
 - [Download {{PKG}}](firmware/{{PKG}}) to use the command-line installer: `python3 base/tools/fm1_install.py {{PKG}}`.
 - The [Source](https://github.com/alextrzyna/fm1-bloom) is under MPL-2.0. It's built on fm1-base and felucca-bsp,

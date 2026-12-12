@@ -1,0 +1,675 @@
+// SPDX-License-Identifier: MPL-2.0
+// The Reels page: a person's sounds made into reels for BLOOM's tape. Bring a sound (a file, the microphone; the
+// archive later), trim it, cut it into slices, choose its rate and depth, see what it takes of the tape, and hear it
+// through dsp/tape.c itself (tape.wasm). bank.js makes the bank's bytes; audio.js the samples; store.js keeps them.
+//
+// A reel here keeps its sound as it came (audio.js KEEP) and makes everything else from it: its samples at the films'
+// rate when its trim changes (the browser's resampler, so that is the slow step, and the silence rule runs then), its
+// samples at its own rate, shaped, and its mu-law when a setting changes, and its size (bank.js reelSize) each time.
+// Slices are kept as times in the sound and become the bank's starts at the reel's rate.
+//
+// For the tests and the later parts (loading over USB, the archive): window.reelsPage = {addAudio(float32, sampleRate,
+// name) -> the reel's place, bank() -> the bank's bytes (null when there is nothing, or it does not fit, or a reel is
+// still being made), state(), render(frames, {reel, note, vel, bank}) -> the preview's samples at 44,117.6 Hz, level()
+// -> how loud the preview sounds now, loader: a function (bank bytes) the Load button calls, once there is one}.
+import { buildBank, reelSize, mulaw, autoSlices, bankRoom } from "./bank.js";
+import { decodeFile, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
+import { loadLibrary, saveLibrary, toFile, fromFile } from "./store.js";
+
+const ROOM = bankRoom(false), HEAD = 720, MOST_REELS = 8, MOST_SLICES = 16;
+const KEYS = "awsedftgyhujkolp";                 // a piano's keys on a computer's: a semitone, a slice
+const FIRST_NOTE = 36, TP_ONESHOT = 9;           // (dsp/tape.h)
+const BITS = { 0: 8, 2: 6, 3: 5, 4: 4 }, RATE_WORD = { 1: "film rate", 2: "half rate", 3: "third rate" };
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Math.round(n).toLocaleString("en-US");
+const secs = (s) => (s < 10 ? s.toFixed(2) : s.toFixed(1)) + " s";
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const cleanName = (s) => s.toUpperCase().replace(/[^A-Z0-9 ]/g, "").replace(/^ +/, "").slice(0, 10);
+
+let reels = [], sel = -1, nextId = 1;
+let built = null, used = HEAD, over = 0, heard = null;     // the bank as it stands; what the preview has
+
+// ---- a reel ------------------------------------------------------------------------------------------------------
+
+function newReel(src, name, o = {}) {
+  return Object.assign({ id: nextId++, name, src, t0: 0, t1: src.pcm.length / src.rate, gain: 0, normalise: true, fadeIn: 3, fadeOut: 20,
+                         rate: 1, shift: 0, cuts: [], auto: true }, o, { film: null, x: null, mu: null, size: 0, starts: [0], making: 0 });
+}
+const reelRate = (r) => FILM_RATE / r.rate;
+const seconds = (r) => (r.mu ? r.mu.length / reelRate(r) : r.t1 - r.t0);
+const nameOf = (r, i) => r.name.trim() || "REEL " + (i + 1);
+const bankReel = (r, i) => ({ name: nameOf(r, i), mulaw: r.mu, rate: r.rate, shift: r.shift, slices: r.starts });
+
+// the trim changed, or the sound is new: its samples at the films' rate (the browser's, so later), its cuts by silence
+// if they are still the automatic ones, then the rest
+async function remake(r) {
+  const v = ++r.making;
+  $("busy").hidden = r !== reels[sel];
+  const film = await atFilmRate(r.src.pcm, r.src.rate, r.t0, r.t1);
+  if (v !== r.making || !reels.includes(r)) return;
+  r.film = film;
+  r.making = 0;
+  if (r.auto) r.cuts = silenceCuts(r);
+  derive(r);
+  update();
+}
+
+// the silence rule (bank.js autoSlices, tools/reels.py's) at the films' rate: at the slower rates it finds too few
+function silenceCuts(r) {
+  if (r.film.length < 0.01 * FILM_RATE) return [];
+  return autoSlices(r.film, FILM_RATE, MOST_SLICES).slice(1).map((c) => r.t0 + c / FILM_RATE);
+}
+
+// rate, gain, normalise or fades changed: the reel's samples, its mu-law, its starts, its size
+function derive(r) {
+  r.x = shape(toReelRate(r.film, r.rate), reelRate(r), r);
+  r.mu = mulaw(r.x);
+  restart(r);
+}
+function restart(r) {                            // the cuts as the bank's starts: rising, inside the reel, 16 at most
+  const n = r.mu.length, s = [0];
+  for (const c of r.cuts.slice().sort((a, b) => a - b)) {
+    const v = Math.round((c - r.t0) * reelRate(r));
+    if (v > s[s.length - 1] && v < n && s.length < MOST_SLICES) s.push(v);
+  }
+  r.starts = s;
+  r.size = reelSize(bankReel(r, 0));
+}
+
+// ---- the bank ----------------------------------------------------------------------------------------------------
+
+// the bank of every reel made so far, what it uses of the room, and by how much it is over; what the preview plays
+// (the whole bank, or over the limit the chosen reel alone in its place)
+function layout() {
+  const slots = reels.map((r, i) => (r.mu ? bankReel(r, i) : null));
+  built = null; over = 0;
+  try { built = buildBank(slots); used = built.length; }
+  catch (e) { if (e.tooBigBy === undefined) throw e; over = e.tooBigBy; used = ROOM + over; }
+  let pv = built;
+  if (!pv && reels[sel] && reels[sel].mu) {
+    try { pv = buildBank(reels.map((r, i) => (i === sel ? slots[i] : null))); } catch (e) { pv = null; }
+  }
+  return pv;
+}
+const allMade = () => reels.length > 0 && reels.every((r) => r.mu);
+
+// ---- what the page shows -----------------------------------------------------------------------------------------
+
+function update(keep = true) {
+  const pv = layout();
+  document.body.classList.toggle("empty", reels.length === 0);
+  drawMeter();
+  drawList();
+  drawEditor();
+  drawLoad();
+  hear(pv);
+  if (keep) changed();
+}
+
+function drawMeter() {
+  const m = $("meter"), total = Math.max(ROOM, used), pc = (n) => (100 * n / total).toFixed(3) + "%";
+  m.textContent = "";
+  const seg = (cls, at, n, label) => {
+    const d = document.createElement("div");
+    d.className = "seg " + cls;
+    d.style.left = pc(at); d.style.width = pc(n);
+    if (label && n / total * m.clientWidth > 7.5 * label.length + 16) d.textContent = label;   // (a name only where it fits)
+    m.append(d);
+  };
+  let at = 0;
+  seg("head", 0, HEAD);
+  at = HEAD;
+  reels.forEach((r, i) => {
+    if (!r.mu) return;
+    seg((i % 2 ? "b" : "a") + (i === sel ? " sel" : ""), at, r.size, nameOf(r, i));
+    at += r.size;
+  });
+  if (over) seg("past", ROOM, over, "over");
+  const end = document.createElement("div");
+  end.className = "end"; end.style.left = `calc(${pc(ROOM)} - 2px)`;
+  if (over) m.append(end);
+  m.setAttribute("aria-valuenow", String(Math.min(used, ROOM)));
+  m.setAttribute("aria-valuetext", over ? `over by ${fmt(over)} bytes` : `${fmt(used)} of ${fmt(ROOM)} bytes`);
+  $("tape").classList.toggle("over", over > 0);
+  const r = reels[sel], bps = r && r.mu && seconds(r) > 0 ? r.size / seconds(r) : 0, who = r ? nameOf(r, sel) : "";
+  if (!reels.length) {
+    $("meter-text").innerHTML = `Empty: <strong>${fmt(ROOM)}</strong> bytes of tape.`;
+    $("meter-left").textContent = "As the films are recorded that is about 13 s of sound. Worn down to a third of the rate and 4 bits, about a minute.";
+  } else if (over) {
+    $("meter-text").innerHTML = `<strong>Over by ${fmt(over)} bytes</strong> (${fmt(used)} of ${fmt(ROOM)}).`;
+    $("meter-left").textContent = (bps ? `That is about ${secs(over / bps)} of ${who} at its wear. ` : "") +
+      "Wear the reels more, trim them, or take one off.";
+  } else {
+    $("meter-text").innerHTML = `<strong>${fmt(used)}</strong> of ${fmt(ROOM)} bytes.`;
+    $("meter-left").textContent = `${fmt(ROOM - used)} left` + (bps ? `: about ${secs((ROOM - used) / bps)} more at ${who}'s wear.` : ".");
+  }
+}
+
+function drawList() {
+  const ol = $("reels"), had = document.activeElement && ol.contains(document.activeElement) ?
+    [document.activeElement.closest("li")?.dataset.id, document.activeElement.dataset.act || "pick"] : null;
+  ol.textContent = "";
+  reels.forEach((r, i) => {
+    const li = document.createElement("li"), name = nameOf(r, i);
+    li.dataset.id = r.id;
+    li.setAttribute("aria-current", String(i === sel));
+    li.innerHTML = `<span class="slot" title="REEL ${6 + i} on the FM-1">${6 + i}</span>
+      <button type="button" class="pick" data-act="pick"><span class="name"><i class="sw ${i % 2 ? "b" : "a"}"></i></span><span class="what num"></span><span class="what num"></span></button>
+      <span class="acts"><button type="button" data-act="up">↑</button><button type="button" data-act="down">↓</button><button type="button" data-act="del">×</button></span>`;
+    li.querySelector(".name").append(name);
+    const [w1, w2] = li.querySelectorAll(".what");
+    w1.textContent = r.mu ? `${secs(seconds(r))} · ${fmt(r.size)} bytes` : "making…";
+    w2.textContent = r.mu ? `${RATE_WORD[r.rate]} · ${BITS[r.shift]} bits` : "";
+    li.querySelector(".pick").setAttribute("aria-label", `${name}, REEL ${6 + i}: ${w1.textContent}, ${w2.textContent}`);
+    const [up, down, del] = li.querySelectorAll(".acts button");
+    up.setAttribute("aria-label", `Move ${name} up`); up.disabled = i === 0;
+    down.setAttribute("aria-label", `Move ${name} down`); down.disabled = i === reels.length - 1;
+    del.setAttribute("aria-label", `Take ${name} off the tape`);
+    ol.append(li);
+  });
+  if (had) ol.querySelector(`li[data-id="${had[0]}"] [data-act="${had[1]}"]`)?.focus();
+}
+
+function drawLoad() {
+  const b = $("load"), why = $("load-why");
+  b.disabled = over > 0 || !allMade();
+  if (!reels.length) why.textContent = "Bring a sound first.";
+  else if (over) why.textContent = `Over the end of the tape by ${fmt(over)} bytes: it loads once it fits.`;
+  else if (!allMade()) why.textContent = "A reel is still being made…";
+  else why.textContent = window.reelsPage.loader ? "" : "Loading onto the FM-1 over USB comes in a later version of this page. Your reels are kept here meanwhile.";
+  if (!window.reelsPage.loader) b.disabled = true;
+}
+
+// ---- the reel being worked on ------------------------------------------------------------------------------------
+
+function drawEditor() {
+  const r = reels[sel];
+  $("edit").hidden = !r;
+  if (!r) return;
+  if (document.activeElement !== $("name")) $("name").value = r.name;
+  $("gain").value = r.gain; $("gain-v").textContent = (r.gain > 0 ? "+" : "") + r.gain + " dB";
+  $("fadein").value = r.fadeIn; $("fadein-v").textContent = r.fadeIn + " ms";
+  $("fadeout").value = r.fadeOut; $("fadeout-v").textContent = r.fadeOut + " ms";
+  $("normalise").checked = r.normalise;
+  document.querySelector(`input[name=rate][value="${r.rate}"]`).checked = true;
+  document.querySelector(`input[name=depth][value="${r.shift}"]`).checked = true;
+  $("busy").hidden = !r.making;
+  $("slice-count").textContent = `${r.starts.length} slice${r.starts.length > 1 ? "s" : ""} of ${MOST_SLICES} at most`;
+  $("cut-add").disabled = r.cuts.length >= MOST_SLICES - 1;
+  if (r.mu) {
+    const s = seconds(r), bps = r.size / s;
+    $("size").innerHTML = `<strong>${fmt(r.size)} bytes</strong> for ${secs(s)}: ${Math.round(100 * r.size / (ROOM - HEAD))} % of the tape. ` +
+      `At this wear the whole tape would hold ${secs((ROOM - HEAD) / bps)}.`;
+  } else $("size").textContent = "";
+  drawWave();
+  drawKeys();
+}
+
+let peakCache = null;
+function drawWave(marks = true) {
+  const r = reels[sel], cv = $("canvas"), w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!r || !w) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const cols = Math.round(w * dpr);
+  if (!peakCache || peakCache.src !== r.src || peakCache.cols !== cols) peakCache = { src: r.src, cols, ...peaks(r.src.pcm, cols) };
+  const g = cv.getContext("2d"), css = getComputedStyle(document.documentElement), dur = r.src.pcm.length / r.src.rate;
+  const X = (t) => t / dur * cols, mid = cv.height / 2, sc = mid * 0.92;
+  g.clearRect(0, 0, cv.width, cv.height);
+  const cuts = [r.t0, ...r.cuts.filter((c) => c > r.t0 && c < r.t1).sort((a, b) => a - b), r.t1];
+  g.fillStyle = css.getPropertyValue("--tint");
+  for (let i = 0; i + 1 < cuts.length; i += 2) g.fillRect(X(cuts[i]), 0, X(cuts[i + 1]) - X(cuts[i]), cv.height);
+  g.fillStyle = css.getPropertyValue("--wave");
+  let top = 0;
+  for (let c = 0; c < cols; c++) top = Math.max(top, peakCache.hi[c], -peakCache.lo[c]);
+  const k = r.normalise && top > 1e-9 ? 1 / top : 1;
+  for (let c = 0; c < cols; c++) {
+    const a = Math.max(-1, peakCache.lo[c] * k), b = Math.min(1, peakCache.hi[c] * k);
+    g.fillRect(c, mid - b * sc, 1, Math.max(1, (b - a) * sc));
+  }
+  if (!marks) return;
+  const pc = (t) => (100 * t / dur) + "%";
+  $("out-l").style.left = "0"; $("out-l").style.width = pc(r.t0);
+  $("out-r").style.left = pc(r.t1); $("out-r").style.right = "0";
+  $("trim-l").style.left = pc(r.t0); $("trim-r").style.left = pc(r.t1);
+  $("trim-l").setAttribute("aria-valuetext", `starts at ${r.t0.toFixed(2)} s`);
+  $("trim-r").setAttribute("aria-valuetext", `ends at ${r.t1.toFixed(2)} s`);
+  $("lengths").textContent = `${secs(r.t1 - r.t0)} of ${secs(dur)}`;
+  drawCuts(r, pc);
+}
+
+function drawCuts(r, pc) {
+  const box = $("cuts"), list = r.cuts.map((t, i) => [t, i]).filter(([t]) => t > r.t0 && t < r.t1).sort((a, b) => a[0] - b[0]);
+  box.textContent = "";
+  const add = (t, n, i) => {
+    const d = document.createElement("div");
+    d.className = "cut" + (i < 0 ? " first" : "");
+    d.style.left = pc(t);
+    d.innerHTML = `<span>${n}</span>`;
+    if (i >= 0) {
+      d.tabIndex = 0;
+      d.dataset.i = i;
+      d.setAttribute("role", "slider");
+      d.setAttribute("aria-label", `Slice ${n} starts`);
+      d.setAttribute("aria-valuetext", `${(t - r.t0).toFixed(2)} s in`);
+      cutControls(d, r, i);
+    }
+    box.append(d);
+  };
+  add(r.t0, 1, -1);
+  list.forEach(([t, i], n) => add(t, n + 2, i));
+}
+
+// a time in the sound from a point on the waveform
+function timeAt(x) {
+  const r = reels[sel], b = $("wave").getBoundingClientRect(), dur = r.src.pcm.length / r.src.rate;
+  return Math.min(dur, Math.max(0, (x - b.left) / b.width * dur));
+}
+function drag(el, move, end) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    el.setPointerCapture(e.pointerId);
+    el.focus({ preventScroll: true });
+    const mv = (ev) => move(timeAt(ev.clientX)), up = () => {
+      el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+      end();
+    };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  });
+}
+
+function cutControls(d, r, i) {
+  const place = (t) => {                          // (the marker moved, not made again: it holds the pointer)
+    r.cuts[i] = Math.min(r.t1 - 0.005, Math.max(r.t0 + 0.005, t));
+    r.auto = false;
+    d.style.left = (100 * r.cuts[i] * r.src.rate / r.src.pcm.length) + "%";
+    drawWave(false);
+  };
+  const done = () => { r.cuts.sort((a, b) => a - b); restart(r); update(); };
+  const remove = () => { r.cuts.splice(i, 1); r.auto = false; done(); };
+  drag(d, place, done);
+  d.addEventListener("dblclick", (e) => { e.stopPropagation(); remove(); });
+  d.addEventListener("keydown", (e) => {
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      place(r.cuts[i] + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
+      restart(r); update();
+      $("cuts").querySelector(`[data-i="${i}"]`)?.focus();
+    }
+  });
+}
+
+function trimControls() {
+  let wait = 0;
+  const done = () => {
+    const r = reels[sel];
+    if (!r.auto) r.cuts = r.cuts.filter((c) => c > r.t0 + 0.005 && c < r.t1 - 0.005);
+    update();
+    remake(r);
+  };
+  const setL = (t) => { const r = reels[sel]; r.t0 = Math.max(0, Math.min(t, r.t1 - 0.02)); drawWave(); };
+  const setR = (t) => { const r = reels[sel]; r.t1 = Math.min(r.src.pcm.length / r.src.rate, Math.max(t, r.t0 + 0.02)); drawWave(); };
+  for (const [el, set, key] of [[$("trim-l"), setL, "t0"], [$("trim-r"), setR, "t1"]]) {
+    drag(el, set, done);
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      set(reels[sel][key] + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01));
+      clearTimeout(wait); wait = setTimeout(done, 400);
+    });
+  }
+}
+
+function waveControls() {
+  const w = $("wave");
+  w.addEventListener("dblclick", (e) => {          // a cut where it was double-clicked
+    const r = reels[sel], t = timeAt(e.clientX);
+    if (!r || t <= r.t0 + 0.005 || t >= r.t1 - 0.005 || r.cuts.length >= MOST_SLICES - 1) return;
+    r.cuts.push(t); r.auto = false; r.cuts.sort((a, b) => a - b);
+    restart(r); update();
+  });
+  w.addEventListener("pointerdown", (e) => {       // the slice under the pointer, heard while it is held
+    const r = reels[sel];
+    if (!r || !r.mu || e.button !== 0) return;
+    const t = timeAt(e.clientX);
+    if (t < r.t0 || t > r.t1) return;
+    const at = Math.round((t - r.t0) * reelRate(r));
+    let i = 0;
+    while (i + 1 < r.starts.length && r.starts[i + 1] <= at) i++;
+    play(i);
+    const up = () => { stop(i); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+  });
+}
+
+function editorControls() {
+  let frame = 0;
+  const later = (f) => { cancelAnimationFrame(frame); frame = requestAnimationFrame(f); };
+  const set = (k, v, how) => { const r = reels[sel]; if (!r) return; r[k] = v; if (r.mu) later(() => { how(r); update(); }); else update(); };
+  $("name").addEventListener("input", () => {
+    const el = $("name"), at = el.selectionStart, v = cleanName(el.value);
+    if (v !== el.value) { el.value = v; el.setSelectionRange(Math.min(at, v.length), Math.min(at, v.length)); }
+    reels[sel].name = v;
+    if (reels[sel].mu) restart(reels[sel]);
+    update();
+  });
+  $("name").addEventListener("blur", () => { reels[sel] && ($("name").value = reels[sel].name = reels[sel].name.trimEnd()); update(); });
+  $("gain").addEventListener("input", (e) => set("gain", +e.target.value, derive));
+  $("fadein").addEventListener("input", (e) => set("fadeIn", +e.target.value, derive));
+  $("fadeout").addEventListener("input", (e) => set("fadeOut", +e.target.value, derive));
+  $("normalise").addEventListener("change", (e) => set("normalise", e.target.checked, derive));
+  for (const el of document.querySelectorAll("input[name=rate]")) el.addEventListener("change", () => set("rate", +el.value, derive));
+  for (const el of document.querySelectorAll("input[name=depth]")) el.addEventListener("change", () => set("shift", +el.value, restart));
+  $("cut-silence").addEventListener("click", () => { const r = reels[sel]; if (!r.film) return; r.auto = true; r.cuts = silenceCuts(r); restart(r); update(); });
+  $("cut-clear").addEventListener("click", () => { const r = reels[sel]; r.cuts = []; r.auto = false; if (r.mu) restart(r); update(); });
+  $("cut-add").addEventListener("click", () => {    // a cut in the middle of the longest slice
+    const r = reels[sel], ts = [r.t0, ...r.cuts.slice().sort((a, b) => a - b), r.t1];
+    let at = 0;
+    for (let i = 1; i + 1 < ts.length; i++) if (ts[i + 1] - ts[i] > ts[at + 1] - ts[at]) at = i;
+    r.cuts.push((ts[at] + ts[at + 1]) / 2); r.auto = false; r.cuts.sort((a, b) => a - b);
+    if (r.mu) restart(r);
+    update();
+  });
+  $("oneshot").addEventListener("change", () => setting(TP_ONESHOT, $("oneshot").checked ? 127 : 0));
+  $("reels").addEventListener("click", (e) => {
+    const b = e.target.closest("button"), li = e.target.closest("li");
+    if (!b || !li) return;
+    const i = reels.findIndex((r) => String(r.id) === li.dataset.id), act = b.dataset.act;
+    if (act === "pick") sel = i;
+    else if (act === "up" || act === "down") {
+      const j = act === "up" ? i - 1 : i + 1;
+      [reels[i], reels[j]] = [reels[j], reels[i]];
+      if (sel === i) sel = j; else if (sel === j) sel = i;
+    } else if (act === "del") {
+      reels.splice(i, 1);
+      if (sel >= reels.length || sel > i) sel--;
+      if (sel < 0 && reels.length) sel = 0;
+    }
+    update();
+  });
+  window.addEventListener("resize", () => later(drawWave));
+}
+
+// ---- hearing it --------------------------------------------------------------------------------------------------
+
+// The preview: tape.wasm on this thread (for render() and to check each bank as TAPE reads it) and in an audio worklet
+// (for the keys). The worklet starts on the first key, as browsers let sound start only from a person's action.
+const pv = { bytes: null, ex: null, status: "loading", ctx: null, node: null, an: null, ready: null, held: new Map() };
+
+async function loadPreview() {
+  try {
+    const res = await fetch("tape.wasm");
+    if (!res.ok) throw new Error(String(res.status));
+    pv.bytes = await res.arrayBuffer();
+    const stub = new Proxy({}, { get: () => () => 0 });
+    pv.ex = (await WebAssembly.instantiate(pv.bytes, { env: stub, wasi_snapshot_preview1: stub })).instance.exports;
+    if (pv.ex._initialize) pv.ex._initialize();
+    pv.status = "ready";
+    $("pv-status").textContent = "";
+  } catch (e) {
+    pv.status = "missing";
+    $("pv-status").textContent = "The preview cannot start: this copy of the page has no tape.wasm (tools/build_reels.sh makes it). " +
+      "Everything else works, and the sizes are true.";
+  }
+  heard = undefined;
+  update(false);
+}
+
+function intoMain(bytes) {                       // a bank into this thread's TAPE: the reels it found there
+  const ex = pv.ex, p = ex.pv_scratch(bytes.length);
+  new Uint8Array(ex.memory.buffer, p, bytes.length).set(bytes);
+  return ex.pv_bank(p, bytes.length);
+}
+
+// the bank the preview plays, when it changes: checked by TAPE's own reading here, then handed to the worklet
+function hear(bytes) {
+  if (bytes === heard) return;
+  heard = bytes;
+  const r = reels[sel];
+  if (!bytes) {
+    if (r && r.mu && pv.status === "ready") $("pv-status").textContent = "This reel alone is longer than the whole tape: wear it more, or trim it, to hear it.";
+    return;
+  }
+  if (pv.ex) {
+    const want = reels.filter((x, i) => x.mu && (built || i === sel)).length, got = intoMain(bytes);
+    $("pv-status").textContent = got === want ? "" : `TAPE would not read this bank (it found ${got} of ${want} reels): a fault in this page.`;
+  }
+  if (pv.node) pv.node.port.postMessage({ type: "bank", bytes: bytes.slice() });
+}
+
+function audio() {
+  if (pv.ready) { pv.ctx.resume(); return pv.ready; }
+  pv.ctx = new AudioContext({ latencyHint: "interactive" });
+  pv.ready = (async () => {
+    await pv.ctx.audioWorklet.addModule("worklet.js");
+    pv.node = new AudioWorkletNode(pv.ctx, "reels-preview", { numberOfInputs: 0, outputChannelCount: [2] });
+    pv.an = pv.ctx.createAnalyser();
+    pv.an.fftSize = 1024;
+    pv.node.connect(pv.an);
+    pv.node.connect(pv.ctx.destination);
+    pv.node.port.postMessage({ type: "load", wasm: pv.bytes.slice(0) });
+    if (heard) pv.node.port.postMessage({ type: "bank", bytes: heard.slice() });
+    pv.node.port.postMessage({ type: "set", what: TP_ONESHOT, v: $("oneshot").checked ? 127 : 0 });
+  })();
+  return pv.ready;
+}
+function setting(what, v) { if (pv.node) pv.node.port.postMessage({ type: "set", what, v }); }
+
+function play(i) {
+  const r = reels[sel];
+  if (!pv.bytes || !heard || !r || i >= r.starts.length || pv.held.has(i)) return;
+  pv.held.set(i, sel);
+  $("keys").children[i]?.classList.add("on");
+  const reel = sel;
+  audio().then(() => pv.node.port.postMessage({ type: "on", reel, note: FIRST_NOTE + i, vel: 127 }));
+}
+function stop(i) {
+  if (!pv.held.has(i)) return;
+  pv.held.delete(i);
+  $("keys").children[i]?.classList.remove("on");
+  if (pv.ready) pv.ready.then(() => pv.node.port.postMessage({ type: "off", note: FIRST_NOTE + i }));
+}
+
+function drawKeys() {
+  const r = reels[sel], k = $("keys");
+  if (k.children.length === r.starts.length && k.dataset.ok === String(!!heard)) return;
+  k.textContent = "";
+  k.dataset.ok = String(!!heard);
+  r.starts.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = `<b>${i + 1}</b><kbd>${KEYS[i]}</kbd>`;
+    b.setAttribute("aria-label", `Slice ${i + 1} (key ${KEYS[i].toUpperCase()})`);
+    b.disabled = !heard || !pv.bytes;
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); play(i); });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, () => stop(i));
+    b.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); play(i); } });
+    b.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") stop(i); });
+    k.append(b);
+  });
+}
+
+function keyControls() {
+  const typing = (e) => e.target.closest && e.target.closest("input[type=text], input:not([type]), textarea");
+  document.addEventListener("keydown", (e) => {
+    const i = KEYS.indexOf(e.key.toLowerCase());
+    if (i < 0 || e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e) || !reels[sel]) return;
+    play(i);
+  });
+  document.addEventListener("keyup", (e) => { const i = KEYS.indexOf(e.key.toLowerCase()); if (i >= 0) stop(i); });
+  window.addEventListener("blur", () => [...pv.held.keys()].forEach(stop));
+}
+
+// the preview's samples, rendered here: TAPE given `bank`, reset, then note on slot `reel` (as tests/tape_bank.c
+// renders its file: blocks of 256, the last one short, mono (b + d) / 2)
+function render(frames, { reel = sel, note = FIRST_NOTE, vel = 127, bank = heard } = {}) {
+  if (!pv.ex || !bank) return null;
+  const ex = pv.ex, out = new Float32Array(frames), CH = 65536;
+  intoMain(bank);
+  ex.pv_reset();
+  ex.pv_on(reel, note, vel);
+  const p = ex.pv_scratch(4 * CH);
+  for (let x = 0; x < frames; x += CH) {
+    const n = Math.min(CH, frames - x);
+    ex.pv_render(p, n);
+    out.set(new Float32Array(ex.memory.buffer, p, n), x);
+  }
+  heard = undefined;                              // (this thread's TAPE holds `bank` now: the next update puts the page's back)
+  update(false);
+  return out;
+}
+function level() {
+  if (!pv.an) return 0;
+  const b = new Float32Array(pv.an.fftSize);
+  pv.an.getFloatTimeDomainData(b);
+  return Math.sqrt(b.reduce((a, v) => a + v * v, 0) / b.length);
+}
+
+// ---- bringing a sound --------------------------------------------------------------------------------------------
+
+function say(alert, note = "") { $("alert").textContent = alert; $("note").textContent = note; }
+
+// a sound's samples (mono) -> a new reel, chosen: its place. Throws Refused in words.
+async function addAudio(pcm, rate, name = "") {
+  if (reels.length >= MOST_REELS) throw new Refused("The tape holds eight reels. Take one off to bring another.");
+  if (!(rate >= 3000) || !(pcm.length >= 0.01 * rate)) throw new Refused(`${name || "That sound"} is too short to hear.`);
+  if (rate > KEEP_RATE) { pcm = await resample(pcm, rate, KEEP_RATE); rate = KEEP_RATE; }
+  if (pcm.length > KEEP * rate) pcm = pcm.slice(0, KEEP * rate);
+  const r = newReel({ pcm: Float32Array.from(pcm), rate }, cleanName(name.replace(/\.[^.]*$/, "").replace(/[_.-]+/g, " ")).trim() || "REEL " + (reels.length + 1));
+  reels.push(r);
+  sel = reels.length - 1;
+  update();
+  await remake(r);
+  return reels.indexOf(r);
+}
+
+async function bring(file) {
+  say("", `Reading ${file.name}…`);
+  try {
+    const d = await decodeFile(file);
+    await addAudio(d.pcm, d.rate, file.name);
+    say("", d.kept < d.seconds - 0.05 ? `Kept the first ${KEEP} s of ${file.name} (${clock(d.seconds)} long): the whole tape holds about a minute at its most worn. Trim it to the part you want.` : "");
+  } catch (e) {
+    say(e instanceof Refused ? e.message : `${file.name} could not be taken: ${e.message}`);
+  }
+}
+
+async function bringAll(files) { for (const f of files) await bring(f); }
+
+const rec = { on: null };
+async function record() {
+  if (rec.on) return stopRecording();
+  if (reels.length >= MOST_REELS) return say("The tape holds eight reels. Take one off to bring another.");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return say("This browser does not record here (a page needs https or this computer's own address to use the microphone).");
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch (e) { return say("The microphone was not allowed, or there is none."); }
+  const ctx = new AudioContext();
+  await ctx.audioWorklet.addModule("worklet.js");
+  const node = new AudioWorkletNode(ctx, "reels-rec"), mute = ctx.createGain();
+  mute.gain.value = 0;
+  ctx.createMediaStreamSource(stream).connect(node).connect(mute).connect(ctx.destination);
+  const parts = [];
+  let n = 0;
+  rec.on = { ctx, stream, parts, rate: ctx.sampleRate };
+  node.port.onmessage = (e) => {
+    parts.push(e.data); n += e.data.length;
+    $("rec-time").textContent = `${(n / ctx.sampleRate).toFixed(1)} s of ${KEEP}`;
+    if (n >= KEEP * ctx.sampleRate) stopRecording();
+  };
+  $("rec").setAttribute("aria-pressed", "true"); $("rec").textContent = "Stop";
+  say("", "Recording…");
+}
+async function stopRecording() {
+  const r = rec.on;
+  if (!r) return;
+  rec.on = null;
+  r.stream.getTracks().forEach((t) => t.stop());
+  await r.ctx.close();
+  $("rec").setAttribute("aria-pressed", "false"); $("rec").textContent = "Record"; $("rec-time").textContent = "";
+  const pcm = new Float32Array(r.parts.reduce((a, p) => a + p.length, 0));
+  let at = 0;
+  for (const p of r.parts) { pcm.set(p, at); at += p.length; }
+  try { say(""); await addAudio(pcm, r.rate, "VOICE " + (reels.length + 1)); }
+  catch (e) { say(e instanceof Refused ? e.message : "The recording could not be taken: " + e.message); }
+}
+
+function bringControls() {
+  $("file").addEventListener("change", (e) => { bringAll([...e.target.files]); e.target.value = ""; });
+  $("rec").addEventListener("click", record);
+  let depth = 0;
+  window.addEventListener("dragenter", (e) => { e.preventDefault(); depth++; $("drop").classList.add("over"); });
+  window.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; $("drop").classList.remove("over"); } });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => {
+    e.preventDefault(); depth = 0; $("drop").classList.remove("over");
+    bringAll([...(e.dataTransfer?.files || [])]);
+  });
+}
+
+// ---- keeping it --------------------------------------------------------------------------------------------------
+
+let saveTimer = 0, saved = true, restoring = true;
+function changed() {
+  if (restoring) return;
+  saved = false;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try { await saveLibrary(reels, sel); saved = true; }
+    catch (e) { say(`The reels could not be kept in this browser (${e.message}). Save them to a file.`); }
+  }, 600);
+}
+
+function take(lib) {
+  reels = lib.reels.slice(0, MOST_REELS).map((k) => newReel(k.src, cleanName(k.name), k));
+  sel = reels.length ? Math.min(Math.max(0, lib.selected | 0), reels.length - 1) : -1;
+  update();
+  reels.forEach(remake);
+}
+
+function keepControls() {
+  $("save-file").addEventListener("click", () => {
+    if (!reels.length) return say("There are no reels to save yet.");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(toFile(reels, sel));
+    a.download = "bloom.bloomreels";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  });
+  $("open-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      const lib = await fromFile(f);
+      if (reels.length && !confirm(`Open ${f.name}? Its ${lib.reels.length} reels take the place of the ${reels.length} here.`)) return;
+      take(lib);
+      say("", `Opened ${f.name}.`);
+    } catch (e) { say(e.message); }
+  });
+  $("load").addEventListener("click", () => { const b = window.reelsPage.bank(); if (b && window.reelsPage.loader) window.reelsPage.loader(b); });
+}
+
+// ---- the start ---------------------------------------------------------------------------------------------------
+
+window.reelsPage = {
+  addAudio,
+  bank: () => (allMade() && built ? built.slice() : null),
+  state: () => ({
+    reels: reels.map((r, i) => ({ name: nameOf(r, i), rate: r.rate, shift: r.shift, bits: BITS[r.shift], seconds: seconds(r),
+                                  samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: !!r.mu })),
+    selected: sel, used, room: ROOM, over, ready: reels.every((r) => r.mu), saved, preview: pv.status }),
+  render, level, loader: null,
+};
+
+bringControls(); editorControls(); trimControls(); waveControls(); keyControls(); keepControls();
+update(false);
+loadPreview();
+try {
+  const lib = await loadLibrary();
+  if (lib && lib.reels.length) take(lib);
+} catch (e) {
+  say("", "This browser keeps nothing between visits here: save your reels to a file.");
+}
+restoring = false;
