@@ -20,7 +20,7 @@ if [ ! -f $W/tape.wasm ] || [ -n "$(find dsp/tape.c dsp/tape.h reelmap.h reels.i
 fi
 [ -f "$OUT/companion/companion.js" ] && [ -f "$OUT/fm1ports.js" ] || { echo "make_site.sh: the site has no companion/companion.js or fm1ports.js (fm1.toml companion = true): the Reels page loads through them"; exit 1; }
 mkdir -p "$OUT/reels"
-cp $W/index.html $W/reels.js $W/bank.js $W/audio.js $W/store.js $W/link.js $W/worklet.js $W/tape.wasm "$OUT/reels/"
+cp $W/index.html $W/reels.js $W/bank.js $W/audio.js $W/store.js $W/link.js $W/archive.js $W/worklet.js $W/tape.wasm "$OUT/reels/"
 sed '/<header class="site">/s#<a href="install/">Install</a>#&<a href="reels/">Reels</a>#' "$OUT/index.html" > "$OUT/index.html.tmp"
 mv "$OUT/index.html.tmp" "$OUT/index.html"
 grep -q '<header class="site">.*reels/">Reels</a>' "$OUT/index.html" || { echo "make_site.sh: no Install link in the index's header to put Reels beside"; exit 1; }

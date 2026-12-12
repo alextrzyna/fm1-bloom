@@ -5,8 +5,9 @@
 //
 // What is kept of a reel's sound: its trimmed part and a second each side (so a trim can still move a little after a
 // reload), mono, at the rate it was kept at (48 kHz at most), as 16-bit samples. A reel here is
-//   {name, rate, shift, gain, normalise, fadeIn, fadeOut, auto, t0, t1, cuts, src: {rate, pcm}}
-// with t0, t1 and cuts in seconds of src, and pcm a Float32Array (in memory) or an Int16Array (kept).
+//   {name, rate, shift, gain, normalise, fadeIn, fadeOut, auto, t0, t1, cuts, source, src: {rate, pcm}}
+// with t0, t1 and cuts in seconds of src, pcm a Float32Array (in memory) or an Int16Array (kept), and source where
+// the sound came from on archive.org ({id, title, licence, url}) or null.
 //
 // The file: "BLOOMREELS", a version byte (1), a zero byte, the JSON's length (u32, little-endian), the JSON (the library
 // with each src as {rate, n}), padded with spaces to an even length, then each reel's n samples (int16, little-endian)
@@ -25,7 +26,7 @@ export function keepable(r) {
     pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32768)));   // (by 32768: a 16-bit file's samples come back as they were)
   }
   return { name: r.name, rate: r.rate, shift: r.shift, gain: r.gain, normalise: r.normalise, fadeIn: r.fadeIn, fadeOut: r.fadeOut,
-           auto: r.auto, t0: r.t0 - off, t1: r.t1 - off, cuts: r.cuts.map((c) => c - off), src: { rate, pcm } };
+           auto: r.auto, t0: r.t0 - off, t1: r.t1 - off, cuts: r.cuts.map((c) => c - off), source: r.source || null, src: { rate, pcm } };
 }
 
 // a kept reel back as samples to work with (a file's too), or null if its sound is not one (a rate the browser cannot

@@ -1,8 +1,8 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MPL-2.0
      BLOOM's Reels page: the person's own sounds made into reels for the tape track. Plain HTML and ES modules, served
-     with the site (tools/make_site.sh copies this folder in as reels/); nothing is fetched from another host and no
-     sound leaves the browser. tape.wasm is made by tools/build_reels.sh. -->
+     with the site (tools/make_site.sh copies this folder in as reels/). No sound leaves the browser; the one other host
+     asked is archive.org, and only when the person searches it (archive.js). tape.wasm is made by tools/build_reels.sh. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -65,6 +65,49 @@ button.main, .btn.main { background: var(--accent); color: var(--on-accent); bor
 #alert { color: var(--bad); font-weight: 600; margin: .7rem 0 0; }
 #alert:empty, #note:empty { display: none; }
 #note { margin: .7rem 0 0; color: var(--muted); }
+
+/* the archive */
+.archive { margin-top: 1.2rem; }
+.archive .hint { max-width: 62ch; }
+#arc-form input { flex: 1 1 14rem; min-width: 0; font: inherit; color: var(--ink); background: var(--ground); border: 1px solid var(--muted); border-radius: 8px; padding: .35em .7em; }
+.archive .check { display: flex; gap: .5rem; align-items: flex-start; margin: .6rem 0 0; font-size: .92rem; }
+.archive .check input { width: 1.1rem; height: 1.1rem; margin: .2rem 0 0; accent-color: var(--accent); flex: none; }
+#arc-status { margin: .7rem 0 0; color: var(--muted); }
+#arc-status.bad, #arc-alert { color: var(--bad); font-weight: 600; }
+#arc-status:empty, #arc-said:empty, #arc-alert:empty, #arc-warn:empty, #arc-make-why:empty, #arc-cues-note:empty, #credits-said:empty { display: none; }
+#arc-results { list-style: none; margin: .6rem 0 0; padding: 0; border-top: 1px solid var(--rule); }
+#arc-results:empty { display: none; }
+#arc-results .result, #arc-cues .cue { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; padding: .45rem .3rem; border-bottom: 1px solid var(--rule); }
+#arc-results .result:hover, #arc-cues .cue:hover { background: var(--tint); }
+#arc-results .result:focus-visible, #arc-cues .cue:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+#arc-results .title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+#arc-results .what { display: block; color: var(--muted); font-size: .85rem; }
+#arc-more { margin-top: .6rem; }
+.archive .item h3 { font: 600 1.25rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: .4rem 0 .2rem; overflow-wrap: anywhere; }
+.archive .item p { margin: .5rem 0 0; }
+#arc-media { overflow-wrap: anywhere; }
+#arc-warn { border-left: 3px solid var(--accent); padding-left: .6rem; }
+#arc-said { border-left: 3px solid var(--teal); padding-left: .6rem; }
+#arc-alert { border-left: 3px solid var(--bad); padding-left: .6rem; }
+.archive .item > .row { margin-top: .6rem; }
+.archive .item > .row:has(> [hidden] + [hidden]) { display: none; }
+#arc-progress { display: block; width: 100%; height: 8px; margin: .6rem 0 0; accent-color: var(--accent); }
+#arc-words-box { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: .8rem; }
+#arc-words-box .find { display: block; font-weight: 600; margin-bottom: .3rem; }
+#arc-find, #arc-from { font: inherit; color: var(--ink); background: var(--ground); border: 1px solid var(--muted); border-radius: 8px; padding: .3em .6em; }
+#arc-find { width: 100%; }
+#arc-cues { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 17rem; overflow-y: auto; border-top: 1px solid var(--rule); overscroll-behavior: contain; }
+#arc-cues .cue { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); gap: .5rem; padding: .35rem .3rem; }
+#arc-cues .cue .at { color: var(--muted); font-size: .88rem; padding-top: .1rem; }
+#arc-cues .cue[aria-pressed="true"] { background: var(--tint); box-shadow: inset 3px 0 0 var(--accent); }
+#arc-cues .cue[aria-pressed="true"] .at { color: var(--accent); font-weight: 600; }
+#arc-make-row { margin-top: .8rem; }
+.sources { border-top: 1px solid var(--rule); padding-top: .8rem; margin-top: 1rem; }
+.sources h3 { font: 600 1.05rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .4rem; }
+#source-list { margin: 0 0 .6rem; padding-left: 1.1rem; font-size: .92rem; }
+#source-list li { overflow-wrap: anywhere; }
+#credits-said { margin: .5rem 0 0; }
+#credits-text { width: 100%; margin-top: .5rem; font: .85rem/1.4 ui-monospace, Menlo, monospace; color: var(--ink); background: var(--ground); border: 1px solid var(--rule); border-radius: 8px; }
 
 /* the tape: the meter and the reels */
 .meter { position: relative; height: 34px; border-radius: 17px; background: repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--rule) 70%, transparent) 9px 10px), var(--ground);
@@ -193,8 +236,43 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
         <p id="alert" role="alert"></p>
         <p id="note" role="status"></p>
       </div>
-      <!-- later: the archive's search (Prelinger and the rest, public domain only) goes here -->
-      <section id="archive" hidden></section>
+      <section class="card archive" id="archive" aria-labelledby="arc-h">
+        <h2 id="arc-h">Or find one in the archive</h2>
+        <p class="hint">BLOOM's films came from the Prelinger Archives on archive.org. Look there, or in all of archive.org's
+          films and sound, for a voice or a noise of your own. Only items marked public domain (or CC0) are offered: many
+          others there are free to use but not marked so, and they are left out. archive.org is sent the words you search
+          for and the names of what you open, nothing else.</p>
+        <form id="arc-form" class="row" role="search" aria-label="The archive">
+          <input id="arc-words" type="search" aria-label="Words to look for" placeholder="stars, rain, engines…" autocomplete="off" enterkeyhint="search">
+          <button type="submit" id="arc-search">Search</button>
+        </form>
+        <span class="check wide"><input type="checkbox" id="arc-wide"><label for="arc-wide">All of archive.org's films and sound, not only the Prelinger Archives</label></span>
+        <div id="arc-list">
+          <p id="arc-status" role="status"></p>
+          <ol id="arc-results" aria-label="What the search found"></ol>
+          <button type="button" id="arc-more" hidden>More</button>
+        </div>
+        <div class="item" id="arc-item" hidden>
+          <button type="button" class="plain" id="arc-back">← The results</button>
+          <h3 id="arc-title" tabindex="-1"></h3>
+          <p id="arc-meta" class="small"></p>
+          <p id="arc-media" class="num"></p>
+          <p id="arc-warn"></p>
+          <div class="row"><button type="button" class="main" id="arc-fetch" hidden></button><button type="button" id="arc-stop" hidden>Cancel</button></div>
+          <progress id="arc-progress" max="1" value="0" aria-label="How much of the sound has come" hidden></progress>
+          <p id="arc-said" role="status"></p>
+          <p id="arc-alert" role="alert"></p>
+          <div id="arc-words-box" hidden>
+            <label for="arc-find" class="find">Find words in it</label>
+            <input id="arc-find" type="search" autocomplete="off" aria-describedby="arc-cues-note">
+            <p id="arc-cues-note" class="small"></p>
+            <ol id="arc-cues" aria-label="Its words, as archive.org's transcript has them"></ol>
+          </div>
+          <p id="arc-from-box" hidden><label for="arc-from">It has no transcript: take up to 75 s from</label>
+            <input id="arc-from" value="0:00" size="6" autocomplete="off" inputmode="decimal"> and trim it by ear.</p>
+          <div class="row" id="arc-make-row"><button type="button" id="arc-make" disabled>Make a reel of it</button><span id="arc-make-why" class="small"></span></div>
+        </div>
+      </section>
     </section>
 
     <section class="tape card" id="tape" aria-labelledby="tape-h">
@@ -233,6 +311,13 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
         <p class="small">The reels are kept in this browser, each with its trimmed sound and a second either side of it, so a
           rate or depth changed later is made from the sound, not the worn copy. A file keeps them anywhere.</p>
         <button type="button" id="clear-store" hidden>Clear what this browser kept</button>
+      </div>
+      <div class="sources" id="sources" hidden>
+        <h3>Sources</h3>
+        <ul id="source-list" aria-label="Where the sounds of these reels came from"></ul>
+        <button type="button" id="copy-credits">Copy the credits</button>
+        <p id="credits-said" class="small" role="status"></p>
+        <textarea id="credits-text" readonly rows="4" aria-label="The credits, to copy" hidden></textarea>
       </div>
     </section>
 

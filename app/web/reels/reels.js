@@ -12,14 +12,20 @@
 // cleared. The room is the FM-1's once one has answered (a firmware may have more or less of it than this page's
 // 155,432); a reel read back keeps the FM-1's bytes as they are until a setting that makes its sound again changes.
 //
-// For the tests and the later parts (the archive): window.reelsPage = {addAudio(float32, sampleRate, name) -> the
+// The archive (archive.js): items on archive.org marked public domain, found by words; an item's transcript searched
+// and a passage of it chosen; its sound fetched whole (archive.org sends no part of a file), decoded, and only the
+// passage and a few seconds around it kept. A reel made so records its source, and the sources of the reels on the
+// tape are listed and can be copied as credits.
+//
+// For the tests and the later parts: window.reelsPage = {addAudio(float32, sampleRate, name, {t0, t1, source}) -> the
 // reel's place, bank() -> the bank's bytes (null when there is nothing, or it does not fit, or a reel is still being
 // made), state(), render(frames, {reel, note, vel, bank}) -> the preview's samples at 44,117.6 Hz, level() -> how loud
-// the preview sounds now}.
+// the preview sounds now, credits() -> the sources as plain text}.
 import { buildBank, reelSize, mulaw, linear, autoSlices, bankRoom, checkBank } from "./bank.js";
-import { decodeFile, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
+import { decodeFile, decodeWhole, monoPart, resample, atFilmRate, toReelRate, shape, peaks, Refused, FILM_RATE, KEEP, KEEP_RATE } from "./audio.js";
 import { loadLibrary, saveLibrary, clearLibrary, toFile, fromFile } from "./store.js";
 import { link, LinkError, emuHere, hasMidi } from "./link.js";
+import * as archive from "./archive.js";
 
 const HEAD = 720, MOST_REELS = 8, MOST_SLICES = 16;
 let ROOM = bankRoom(false), W3 = false;          // the tape's room: this page's, or the FM-1's once one answers
@@ -39,7 +45,7 @@ let built = null, used = HEAD, over = 0, heard = null;     // the bank as it sta
 
 // a reel of a sound (src: {pcm, rate}); o: settings to start from, checked already (fromKept), of these only
 function newReel(src, name, o = {}) {
-  const r = { t0: 0, t1: src.pcm.length / src.rate, gain: 0, normalise: true, fadeIn: 3, fadeOut: 20, rate: 1, shift: 0, cuts: [], auto: true };
+  const r = { t0: 0, t1: src.pcm.length / src.rate, gain: 0, normalise: true, fadeIn: 3, fadeOut: 20, rate: 1, shift: 0, cuts: [], auto: true, source: null };
   for (const k of Object.keys(r)) if (k in o) r[k] = o[k];
   return Object.assign(r, { id: nextId++, name, src, film: null, x: null, mu: null, size: 0, starts: [0], making: 0 });
 }
@@ -66,6 +72,8 @@ function fromKept(k, fixed) {
     o.t0 = Math.max(0, k.t0); o.t1 = Math.min(dur, k.t1);
   }
   else { o.t0 = 0; o.t1 = dur; said.push("its trim"); }
+  o.source = k.source == null ? null : pick(k.source, goodSource, null, "its source");
+  if (o.source) o.source = { id: o.source.id, title: o.source.title, licence: o.source.licence, url: o.source.url };
   const cuts = Array.isArray(k.cuts) ? k.cuts : [];
   o.cuts = [...new Set(cuts.filter((c) => num(c) && c > o.t0 + 0.005 && c < o.t1 - 0.005))].sort((a, b) => a - b).slice(0, MOST_SLICES - 1);
   if (!Array.isArray(k.cuts) || o.cuts.length !== cuts.length) { if (!said.includes("its cuts")) said.push("its cuts"); }
@@ -73,6 +81,9 @@ function fromKept(k, fixed) {
   if (said.length) fixed.push(`${nameOf(r, reels.length)} (${said.join(", ")})`);
   return r;
 }
+// a source as the archive's reels record it: an item marked free, its title, its page on archive.org
+const goodSource = (s) => !!s && typeof s === "object" && !!archive.goodId(s.id) && typeof s.title === "string" && s.title.length > 0 &&
+  s.title.length <= 320 && archive.isFree(s.licence) && s.url === archive.DETAILS + s.id;
 const reelRate = (r) => FILM_RATE / r.rate;
 const seconds = (r) => (r.mu ? r.mu.length / reelRate(r) : r.t1 - r.t0);
 const nameOf = (r, i) => r.name.trim() || "REEL " + (i + 1);
@@ -156,6 +167,7 @@ function update(keep = true) {
   drawList();
   drawEditor();
   drawLoad();
+  drawSources();
   hear(pv);
   if (keep) changed();
 }
@@ -555,7 +567,7 @@ function drawKeys() {
 }
 
 function keyControls() {
-  const typing = (e) => e.target.closest && e.target.closest("input[type=text], input:not([type]), textarea");
+  const typing = (e) => e.target.closest && e.target.closest("input[type=text], input[type=search], input:not([type]), textarea");
   document.addEventListener("keydown", (e) => {
     const i = KEYS.indexOf(e.key.toLowerCase());
     if (i < 0 || e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e) || !reels[sel]) return;
@@ -595,13 +607,17 @@ function level() {
 
 function say(alert, note = "") { $("alert").textContent = alert; $("note").textContent = note; }
 
-// a sound's samples (mono) -> a new reel, chosen: its place. Throws Refused in words.
-async function addAudio(pcm, rate, name = "") {
+// a sound's samples (mono) -> a new reel, chosen: its place. Throws Refused in words. o: its trim to start with
+// (seconds of pcm), where it came from (an archive source)
+async function addAudio(pcm, rate, name = "", o = {}) {
   if (reels.length >= MOST_REELS) throw new Refused("The tape holds eight reels. Take one off to bring another.");
   if (!(rate >= 3000) || !(pcm.length >= 0.01 * rate)) throw new Refused(`${name || "That sound"} is too short to hear.`);
   if (rate > KEEP_RATE) { pcm = await resample(pcm, rate, KEEP_RATE); rate = KEEP_RATE; }
   if (pcm.length > KEEP * rate) pcm = pcm.slice(0, KEEP * rate);
-  const r = newReel({ pcm: Float32Array.from(pcm), rate }, cleanName(name.replace(/\.[^.]*$/, "").replace(/[_.-]+/g, " ")).trim() || "REEL " + (reels.length + 1));
+  const dur = pcm.length / rate, from = {};
+  if (o.t0 >= 0 && o.t1 <= dur && o.t1 - o.t0 >= 0.02) { from.t0 = o.t0; from.t1 = o.t1; }
+  if (goodSource(o.source)) from.source = o.source;
+  const r = newReel({ pcm: Float32Array.from(pcm), rate }, cleanName(name.replace(/\.[^.]*$/, "").replace(/[_.-]+/g, " ")).trim() || "REEL " + (reels.length + 1), from);
   reels.push(r);
   sel = reels.length - 1;
   update();
@@ -613,7 +629,7 @@ async function bring(file) {
   say("", `Reading ${file.name}…`);
   try {
     const d = await decodeFile(file);
-    await addAudio(d.pcm, d.rate, file.name);
+    await addAudio(d.pcm, d.rate, file.name, { source: arc.dropped && arc.dropped.name === file.name ? arc.dropped.source : null });
     say("", d.kept < d.seconds - 0.05 ? `Kept the first ${KEEP} s of ${file.name} (${clock(d.seconds)} long): the whole tape holds about a minute at its most worn. Trim it to the part you want.` : "");
   } catch (e) {
     say(e instanceof Refused ? e.message : `${file.name} could not be taken: ${e.message}`);
@@ -870,6 +886,278 @@ function linkControls() {
   $("link-other").addEventListener("click", () => { lk.target = lk.target === "fm1" ? "emu" : "fm1"; linkSay(""); drawLink(); });
 }
 
+// ---- the archive -------------------------------------------------------------------------------------------------
+
+// the search (its words, page, and whether it is all of archive.org's), the item open (v counts openings, so an answer
+// for one opened before is dropped), its transcript's cues and the passage chosen in them ([first, last]), its sound
+// once fetched (an AudioBuffer; the last item's is kept, so going back to it fetches nothing), a fetch under way (its
+// AbortController), and the file the person was told to download by hand (dropped here, its reel records its source)
+const arc = { words: "", wide: false, page: 1, busy: false, v: 0, it: null, cues: [], pick: null, sound: null, kept: null, ctl: null, dropped: null };
+const ARC_RATE = 16000, AROUND = 5, PAD = 0.3;   // the sound decoded at; seconds kept either side of a passage; around its words
+const mb = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}\u00a0MB` : `${Math.max(1, Math.round(n / 1e3))}\u00a0KB`);
+const isFilm = (name) => !/\.(mp3|ogg|oga|opus|flac|wav)$/i.test(name);
+const sourceOf = (it) => ({ id: it.id, title: it.title + (it.year ? ` (${it.year})` : ""), licence: it.licence, url: it.url });
+
+function arcSay(status, alert = "") { $("arc-status").textContent = alert || status; $("arc-status").classList.toggle("bad", !!alert); }
+// the item's own lines: what is happening, and what went wrong (with its page on archive.org, to fetch it by hand)
+function itemSay(status, alert = "", url = "") {
+  $("arc-said").textContent = status;
+  $("arc-alert").textContent = alert;
+  if (url) $("arc-alert").append(" ", byHand(url));
+}
+function byHand(url) {
+  const s = document.createElement("span"), a = document.createElement("a");
+  a.href = url; a.textContent = "its page on archive.org"; a.target = "_blank"; a.rel = "noopener noreferrer";
+  s.append("Open ", a, ", download it, then drop the file here.");
+  return s;
+}
+
+async function arcSearch(more) {
+  if (arc.busy) return;
+  if (!more) {
+    const words = $("arc-words").value.trim();
+    if (!words) return arcSay("Type a word or two to look for.");
+    Object.assign(arc, { words, wide: $("arc-wide").checked, page: 1 });
+    $("arc-results").textContent = "";
+  }
+  arcBack();
+  arc.busy = true; $("arc-more").hidden = true;
+  arcSay(`Looking in ${arc.wide ? "all of archive.org" : "the Prelinger Archives"}…`);
+  try {
+    const found = await archive.search(arc.words, arc.page + (more ? 1 : 0), arc.wide);
+    if (more) arc.page++;
+    for (const x of found) $("arc-results").append(resultRow(x));
+    const n = $("arc-results").children.length;
+    arcSay(n ? `${n === found.total || !found.more ? n : `${n} of ${found.total}`} item${n > 1 ? "s" : ""} marked public domain. Open one to hear what it has.`
+             : `Nothing marked public domain says “${arc.words}”${arc.wide ? "" : " in the Prelinger Archives: try other words, or all of archive.org"}.`);
+    $("arc-more").hidden = !found.more;
+  } catch (e) {
+    arcSay("", `${e.message} Try again in a moment.`);
+  } finally { arc.busy = false; }
+}
+function resultRow(x) {
+  const li = document.createElement("li"), b = document.createElement("button"), t = document.createElement("span"), m = document.createElement("span");
+  b.type = "button"; b.className = "result";
+  t.className = "title"; t.textContent = x.title;
+  m.className = "what"; m.textContent = [x.year, archive.licenceWord(x.licence)].filter(Boolean).join(" · ");
+  b.append(t, m);
+  b.addEventListener("click", () => arcOpen(x.id));
+  li.append(b);
+  return li;
+}
+
+function arcBack() {                             // to the results: the item closed, a fetch of it stopped
+  arcStop();
+  arc.v++; arc.it = null;
+  $("arc-item").hidden = true; $("arc-list").hidden = false;
+}
+
+async function arcOpen(id) {
+  arcStop();
+  const v = ++arc.v;
+  Object.assign(arc, { it: null, cues: [], pick: null, sound: arc.kept && arc.kept.id === id ? arc.kept.ab : null });
+  $("arc-list").hidden = true; $("arc-item").hidden = false;
+  $("arc-title").textContent = "…"; $("arc-meta").textContent = ""; $("arc-find").value = ""; $("arc-from").value = "0:00";
+  itemSay("Reading its details…");
+  drawItem();
+  try { arc.it = await archive.item(id); }
+  catch (e) { if (v === arc.v) { $("arc-title").textContent = id; itemSay("", e.message); } return; }
+  if (v !== arc.v) return;
+  itemSay(arc.it.transcript ? "Reading its words…" : "");
+  drawItem();
+  $("arc-title").focus({ preventScroll: true });
+  if (!arc.it.transcript) return;
+  try { arc.cues = await archive.transcript(id, arc.it.transcript); itemSay(""); }
+  catch (e) { if (v === arc.v) itemSay("", `Its words could not be read (${e.message}) Fetch its sound and trim it by ear.`); }
+  if (v !== arc.v) return;
+  drawItem();
+}
+
+function drawItem() {
+  const it = arc.it;
+  if (it) {
+    $("arc-title").textContent = it.title;
+    const a = document.createElement("a");
+    a.href = it.url; a.textContent = "its page on archive.org"; a.target = "_blank"; a.rel = "noopener noreferrer";
+    $("arc-meta").textContent = [it.year, archive.licenceWord(it.licence)].filter(Boolean).join(" · ") + " · ";
+    $("arc-meta").append(a);
+  }
+  drawSound(); drawCues(); drawMake();
+}
+
+function drawSound() {
+  const it = arc.it, f = it && it.media, btn = $("arc-fetch"), warn = $("arc-warn");
+  warn.textContent = ""; btn.hidden = true;
+  $("arc-stop").hidden = !arc.ctl;
+  if (arc.ctl) return;                           // (the fetch says how far it is)
+  $("arc-progress").hidden = true;
+  if (!it) { $("arc-media").textContent = ""; return; }
+  if (!f) { $("arc-media").textContent = "This item has no sound file to fetch."; return; }
+  if (arc.sound) { $("arc-media").textContent = `Its sound is in: ${clock(arc.sound.duration)} of it, from ${f.name}.`; return; }
+  const size = f.size == null ? "its size not given" : mb(f.size);
+  $("arc-media").textContent = `Its sound: ${f.name}${f.format ? ` (${f.format})` : ""}, ${size}.`;
+  if (f.size > archive.TOO_BIG) {
+    warn.append(`That is too big to fetch from this page: archive.org sends a file whole, and this page takes ${mb(archive.TOO_BIG)} at most. `, byHand(it.url));
+    return;
+  }
+  if (!(f.size <= archive.WARN_BIG)) {
+    warn.textContent = `${f.size ? `At ${size}` : "With no size given"}, it takes a while to come: archive.org sends a file whole, and this page keeps only the passage you choose.`;
+    btn.textContent = `Fetch it anyway (${size})`;
+  } else btn.textContent = `Fetch the sound (${size})`;
+  btn.hidden = false;
+}
+
+async function arcFetch() {
+  const it = arc.it, f = it && it.media;
+  if (!f || arc.ctl || arc.sound || f.size > archive.TOO_BIG) return;
+  const ctl = arc.ctl = new AbortController(), bar = $("arc-progress");
+  itemSay("");
+  drawSound();
+  $("arc-media").textContent = `Asking archive.org for ${f.name}${f.size ? ` (${mb(f.size)})` : ""}…`;
+  bar.hidden = false; bar.value = 0;
+  $("arc-stop").focus();
+  try {
+    const buf = await archive.media(it.id, f, (got, of) => {
+      $("arc-media").textContent = `Fetching ${f.name}: ${mb(got)}${of ? ` of ${mb(of)}` : ""}…`;
+      bar.value = of ? got / of : 0;
+    }, ctl.signal);
+    if (arc.it !== it) return;
+    $("arc-media").textContent = `Reading ${f.name}…`;
+    $("arc-stop").hidden = true;
+    const ab = await decodeWhole(buf, ARC_RATE, f.name);
+    if (arc.it !== it) return;
+    arc.sound = ab; arc.kept = { id: it.id, ab };
+  } catch (e) {
+    if (arc.it !== it) return;
+    if (e.why === "stopped") itemSay("Stopped: nothing of it was kept.");
+    else {
+      arc.dropped = { name: f.name.split("/").pop(), source: sourceOf(it) };
+      itemSay("", e instanceof Refused ? `This browser could not read the sound in ${f.name}${isFilm(f.name) ? " (some cannot read a film's sound)" : ""}.` : e.message, it.url);
+    }
+  } finally {
+    if (arc.ctl === ctl) arc.ctl = null;
+    if (arc.it === it) { drawSound(); drawMake(); if (arc.sound) (arc.pick ? $("arc-make") : $("arc-find")).focus(); else if (!$("arc-fetch").hidden) $("arc-fetch").focus(); }
+  }
+}
+function arcStop() { if (arc.ctl) { arc.ctl.abort(); arc.ctl = null; } }
+
+// the transcript's passages that have the words looked for (200 shown at most), each a button: a click chooses it,
+// a shift-click takes the ones between it and the one chosen
+function drawCues() {
+  const ol = $("arc-cues"), q = $("arc-find").value.trim().toLowerCase(), has = arc.cues.length > 0;
+  $("arc-words-box").hidden = !has;
+  $("arc-from-box").hidden = has || !arc.it || !arc.it.media || (arc.it.media.size > archive.TOO_BIG);
+  const had = document.activeElement && ol.contains(document.activeElement) ? document.activeElement.dataset.i : null;
+  ol.textContent = "";
+  if (!has) return;
+  let n = 0;
+  arc.cues.forEach((c, i) => {
+    if (q && !c.text.toLowerCase().includes(q)) return;
+    if (++n > 200) return;
+    const li = document.createElement("li"), b = document.createElement("button"), t = document.createElement("span"), w = document.createElement("span");
+    b.type = "button"; b.className = "cue"; b.dataset.i = i;
+    b.setAttribute("aria-pressed", String(!!arc.pick && i >= arc.pick[0] && i <= arc.pick[1]));
+    t.className = "at num"; t.textContent = clock(c.t0);
+    w.textContent = c.text;
+    b.append(t, w);
+    b.addEventListener("click", (e) => choose(i, e.shiftKey));
+    li.append(b);
+    ol.append(li);
+  });
+  $("arc-cues-note").textContent = q ? (n ? `${n} passage${n > 1 ? "s" : ""} with “${q}”${n > 200 ? ": the first 200 shown" : ""}.` : `No passage has “${q}”.`)
+    : `${arc.cues.length} passages, as archive.org's machine heard them. Choose one; shift-click another to take the ones between.`;
+  if (had !== null) ol.querySelector(`[data-i="${had}"]`)?.focus();
+}
+function choose(i, wide) {
+  const p = arc.pick;
+  arc.pick = wide && p ? [Math.min(p[0], i), Math.max(p[1], i)] : p && p[0] === i && p[1] === i ? null : [i, i];
+  drawCues(); drawMake();
+}
+
+// the passage chosen, in seconds of the sound: the cues' and a little around their words, or with no transcript up to
+// KEEP seconds from the time given
+function passage() {
+  const dur = arc.sound ? arc.sound.duration : Infinity;
+  if (arc.pick) {
+    const a = arc.cues[arc.pick[0]], b = arc.cues[arc.pick[1]];
+    const t0 = Math.max(0, a.t0 - PAD);
+    return { t0, t1: Math.min(dur, b.t1 + PAD, t0 + KEEP), words: arc.cues.slice(arc.pick[0], arc.pick[1] + 1).map((c) => c.text).join(" ") };
+  }
+  if (arc.cues.length) return null;
+  const m = $("arc-from").value.trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const t0 = (+m[1] || 0) * 60 + +m[2];
+  return { t0, t1: Math.min(dur, t0 + KEEP), words: "" };
+}
+function drawMake() {
+  const it = arc.it, p = passage(), b = $("arc-make");
+  $("arc-make-row").hidden = !it || !it.media || it.media.size > archive.TOO_BIG;
+  b.disabled = !arc.sound || !p || p.t1 - p.t0 < 0.05;
+  b.textContent = p && p.t1 > p.t0 ? `Make a reel of ${clock(p.t0)} to ${clock(Math.ceil(p.t1))}` : "Make a reel of it";
+  $("arc-make-why").textContent = !it ? "" : !arc.sound ? (arc.cues.length && !p ? "Choose a passage, and fetch its sound." : "Fetch its sound first.")
+    : !p ? (arc.cues.length ? "Choose a passage in its words." : "Say where to start, as minutes:seconds.")
+    : p.t1 - p.t0 < 0.05 ? `That is past its end (${clock(arc.sound.duration)}).` : "";
+}
+
+// a reel of the passage: the passage and AROUND seconds either side kept (KEEP at most: a film's whole sound is not
+// kept in the browser), trimmed to the passage, its source recorded
+async function arcMake() {
+  const it = arc.it, ab = arc.sound, p = passage();
+  if (!it || !ab || !p || p.t1 - p.t0 < 0.05) return;
+  let a = Math.max(0, p.t0 - AROUND), b = Math.min(ab.duration, p.t1 + AROUND);
+  if (b - a > KEEP) { a = Math.max(0, p.t0 - (KEEP - (p.t1 - p.t0)) / 2); b = Math.min(ab.duration, a + KEEP); }
+  a = Math.floor(a * ab.sampleRate) / ab.sampleRate;
+  const pcm = monoPart(ab, a, b), len = pcm.length / ab.sampleRate;
+  const fit = (s) => s.toUpperCase().replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(Boolean)
+    .reduce((n, w) => (n.length + (n ? 1 : 0) + w.length <= 10 ? (n ? n + " " + w : w) : n), "");
+  const name = fit(p.words) || fit(it.title) || it.id.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10);
+  try {
+    const i = await addAudio(pcm, ab.sampleRate, name, { t0: p.t0 - a, t1: Math.min(len, p.t1 - a), source: sourceOf(it) });
+    itemSay(`Made ${nameOf(reels[i], i)}, REEL ${6 + i}: trimmed to the passage, with a few seconds either side to move its ends into.`);
+  } catch (e) { itemSay("", e instanceof Refused ? e.message : `The reel could not be made (${e.message}).`); }
+}
+
+// the sources of the reels on the tape, each once, and as credits in plain text
+function sources() {
+  const seen = new Map();
+  for (const r of reels) if (r.source && !seen.has(r.source.id)) seen.set(r.source.id, r.source);
+  return [...seen.values()];
+}
+function credits() {
+  const s = sources();
+  return s.length ? ["Sounds from the Internet Archive (archive.org):",
+    ...s.map((x) => `${x.title}. ${archive.licenceWord(x.licence)} (${x.licence}). ${x.url}`)].join("\n") + "\n" : "";
+}
+function drawSources() {
+  const s = sources(), ul = $("source-list"), key = JSON.stringify(s);
+  $("sources").hidden = !s.length;
+  if (ul.dataset.key === key) return;
+  ul.dataset.key = key; ul.textContent = "";
+  $("credits-said").textContent = ""; $("credits-text").hidden = true;
+  for (const x of s) {
+    const li = document.createElement("li"), a = document.createElement("a");
+    a.href = x.url; a.textContent = x.title; a.target = "_blank"; a.rel = "noopener noreferrer";
+    li.append(a, ` · ${archive.licenceWord(x.licence)}`);
+    ul.append(li);
+  }
+}
+
+function archiveControls() {
+  $("arc-form").addEventListener("submit", (e) => { e.preventDefault(); arcSearch(false); });
+  $("arc-more").addEventListener("click", () => arcSearch(true));
+  $("arc-back").addEventListener("click", () => { arcBack(); $("arc-results").querySelector("button")?.focus(); });
+  $("arc-fetch").addEventListener("click", arcFetch);
+  $("arc-stop").addEventListener("click", arcStop);
+  $("arc-find").addEventListener("input", drawCues);
+  $("arc-from").addEventListener("input", drawMake);
+  $("arc-make").addEventListener("click", arcMake);
+  $("copy-credits").addEventListener("click", async () => {
+    const t = credits(), box = $("credits-text");
+    try { await navigator.clipboard.writeText(t); box.hidden = true; $("credits-said").textContent = "Copied, as plain text: paste it where you credit them."; }
+    catch (e) { box.value = t; box.hidden = false; box.select(); $("credits-said").textContent = "This browser would not copy it: it is selected in the box, to copy from there."; }
+  });
+}
+
 // ---- the start ---------------------------------------------------------------------------------------------------
 
 window.reelsPage = {
@@ -878,13 +1166,13 @@ window.reelsPage = {
   state: () => ({
     reels: reels.map((r, i) => ({ name: nameOf(r, i), rate: r.rate, shift: r.shift, bits: BITS[r.shift], seconds: seconds(r),
                                   samples: r.mu ? r.mu.length : 0, slices: r.starts.slice(), bytes: r.size, ready: made(r),
-                                  t0: r.t0, t1: r.t1, cuts: r.cuts.slice() })),
+                                  t0: r.t0, t1: r.t1, cuts: r.cuts.slice(), length: r.src.pcm.length / r.src.rate, source: r.source })),
     selected: sel, used, room: ROOM, over, ready: reels.every(made), saved, preview: pv.status,
-    link: { busy: lk.busy, target: lk.target, found: lk.found } }),
-  render, level,
+    link: { busy: lk.busy, target: lk.target, found: lk.found }, sources: sources() }),
+  render, level, credits,
 };
 
-bringControls(); editorControls(); trimControls(); waveControls(); keyControls(); keepControls(); linkControls();
+bringControls(); editorControls(); trimControls(); waveControls(); keyControls(); keepControls(); linkControls(); archiveControls();
 update(false);
 loadPreview();
 try {

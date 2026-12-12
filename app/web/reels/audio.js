@@ -79,6 +79,26 @@ export async function decodeFile(file) {
   return { pcm: kept < pcm.length ? pcm.slice(0, kept) : pcm, rate: KEEP_RATE, seconds, kept: kept / KEEP_RATE };
 }
 
+// a whole file's bytes (the archive's: a film's sound may be twenty minutes) -> an AudioBuffer at `rate`, or Refused.
+// Not cut at KEEP: the part to keep is chosen afterwards (monoPart). The archive's are decoded at 16 kHz, enough for a
+// reel (its sound is low-passed at 6.4 kHz) and a third of the memory of 48 kHz.
+export async function decodeWhole(buf, rate, name) {
+  try { return await decodeWith(new OfflineAudioContext(1, 1, rate), buf); }
+  catch (e) { throw new Refused(`This browser could not read the sound in ${name}.`); }
+}
+
+// seconds `from` to `to` of an AudioBuffer, its channels averaged
+export function monoPart(ab, from, to) {
+  const a = Math.max(0, Math.floor(from * ab.sampleRate)), b = Math.min(ab.length, Math.ceil(to * ab.sampleRate));
+  const out = new Float32Array(Math.max(0, b - a)), c = ab.numberOfChannels;
+  for (let ch = 0; ch < c; ch++) {
+    const d = ab.getChannelData(ch);
+    for (let i = 0; i < out.length; i++) out[i] += d[a + i];
+  }
+  if (c > 1) for (let i = 0; i < out.length; i++) out[i] /= c;
+  return out;
+}
+
 // samples at one rate -> another, by the browser's resampler (for a sound brought at more than KEEP_RATE)
 export async function resample(pcm, from, to) {
   const n = Math.max(1, Math.ceil(pcm.length * to / from));
