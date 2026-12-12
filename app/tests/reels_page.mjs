@@ -68,20 +68,22 @@ function fakeMidi({ midi, room, ms, twins = false }) {
   //   the commit, unheard), deaf (nothing heard)
   //   endAfter (that many data frames, then the write ends on the device: switched off and on, a delete from another
   //   tab; frames after it are answered 7 with next 0), endAlways (every data frame finds the write ended)
-  //   loseCommit (one commit done, its answer lost); unheardCommit (one commit frame never heard); lapseAfter (ms
-  //   without a begin or data frame after which the load has ended, as the FM-1's five seconds); dataSix (every data
-  //   frame refused with 6); deafBegin (begins never heard); loseBegin (one begin done, its answer lost); unheardData
-  //   (one data frame never heard); loseData ("mid" or "last": that frame's answer lost loseTimes times, the frame
-  //   written the first time; a frame sent again whose bytes are written already does not restart the five seconds,
-  //   as in companion.c and app.c); readStatus (every read and sum answered so); claims (the size it
-  //   says its file has)
-  //   counted: begins, beginFrames (every begin heard, sent again or not), fresh (begins that started anew), statuses
+  //   loseCommit (one commit done, its answer lost); unheardCommit (that many commit frames never heard); lapseAfter
+  //   (ms after which a load has ended, as the FM-1's five seconds: counted from the answer of a begin that starts
+  //   anew, and from bytes written; a frame sent again whose bytes are written already does not restart them, as in
+  //   companion.c and app.c. Five thirds of the page's wait, as 5 s is of its 3 s); dataSix (every data frame refused
+  //   with 6); deafBegin, deafDelete (begins, deletes never heard); loseBegin (that many begins done, their answers
+  //   lost); loseDelete (one delete done, its answer lost); unheardData (that many data frames never heard); loseData
+  //   ("mid" or "last": that frame's answer lost loseTimes times, the frame written the first time); readStatus (every
+  //   read and sum answered so); claims (the size it says its file has)
+  //   counted: begins, beginFrames (every begin heard, sent again or not), fresh (begins that started anew), resumed
+  //   (begins that found the same write still open), deletes, statuses
   function device(name, tag) {
     const dev = { room, bank: new Uint8Array(0), busy: false, refuse: false, dropAfter: -1, dropAtCommit: false, lapseMs: 100, deaf: false,
       slowMs: 0, beginMs: 0, limit: Infinity, endAfter: -1, endAlways: false, loseCommit: false, readStatus: 0, claims: null,
-      unheardCommit: false, lapseAfter: Infinity, last: 0, dataSix: false, deafBegin: false,
-      loseBegin: false, unheardData: false, loseData: "", loseTimes: 0,
-      loading: false, frames: 0, begins: 0, beginFrames: 0, fresh: 0, statuses: [] };
+      unheardCommit: 0, lapseAfter: ms ? ms * 5 / 3 : Infinity, last: 0, dataSix: false, deafBegin: false,
+      loseBegin: 0, loseDelete: false, deafDelete: false, unheardData: 0, loseData: "", loseTimes: 0,
+      loading: false, frames: 0, begins: 0, beginFrames: 0, fresh: 0, resumed: 0, deletes: 0, statuses: [] };
     const heard = new Set();
     const input = { id: "fake-in" + tag, name, type: "input", state: "connected", connection: "open", onmidimessage: null,
       open: () => Promise.resolve(input), close: () => Promise.resolve(input),
@@ -113,8 +115,8 @@ function fakeMidi({ midi, room, ms, twins = false }) {
       }
       if (op === 2) return dev.readStatus ? st(dev.readStatus) : st(0, ...p32(size), ...p32(crc32(dev.bank)));
       if (dev.loading && Date.now() - dev.last > dev.lapseAfter) { dev.loading = false; dev.bank = new Uint8Array(0); }   // (its five seconds)
-      if (op === 3 && dev.deafBegin) return;
-      if (op === 4 && dev.unheardData) { dev.unheardData = false; dev.statuses.push("4:unheard"); return; }
+      if ((op === 3 && dev.deafBegin) || (op === 6 && dev.deafDelete)) return;
+      if (op === 4 && dev.unheardData > 0) { dev.unheardData--; dev.statuses.push("4:unheard"); return; }
       if (op === 3) {
         dev.beginFrames++;
         const size = u32(b, 3), crc = u32(b, 7);
@@ -124,9 +126,9 @@ function fakeMidi({ midi, room, ms, twins = false }) {
         if (!(cw.on && cw.size === size && cw.crc === crc)) {      // (the same again: it resumes where it stands)
           Object.assign(cw, { on: true, size, crc, next: 0 });
           buf = new Uint8Array(size); dev.bank = new Uint8Array(0); dev.loading = true; dev.frames = 0; dev.fresh++;
-          dev.last = Date.now();                                    // (its five seconds count from a begin that starts anew)
-        }
-        if (dev.loseBegin) { dev.loseBegin = false; dev.statuses.push("3:lost"); return; }
+          dev.last = Date.now() + dev.slowMs + dev.beginMs;         // (its five seconds count from that begin's answer)
+        } else dev.resumed++;
+        if (dev.loseBegin > 0) { dev.loseBegin--; dev.statuses.push("3:lost"); return; }
         return st(0, ...p32(cw.next));
       }
       if (op === 4) {
@@ -152,7 +154,7 @@ function fakeMidi({ midi, room, ms, twins = false }) {
       }
       if (op === 5) {
         if (dev.dropAtCommit) { dev.dropAtCommit = false; return lapse(); }
-        if (dev.unheardCommit) { dev.unheardCommit = false; dev.statuses.push("5:unheard"); return; }
+        if (dev.unheardCommit > 0) { dev.unheardCommit--; dev.statuses.push("5:unheard"); return; }
         if (!cw.on || cw.next !== cw.size) return st(7);
         if (dev.busy) return st(1);
         cw.on = false;
@@ -162,7 +164,12 @@ function fakeMidi({ midi, room, ms, twins = false }) {
         if (dev.loseCommit) { dev.loseCommit = false; dev.statuses.push("5:lost"); return; }
         return st(s, ...p32(cw.size), ...p32(cw.crc));
       }
-      if (op === 6) { if (dev.busy) return st(1); cw.on = false; dev.loading = false; dev.bank = new Uint8Array(0); return st(0); }
+      if (op === 6) {
+        if (dev.busy) return st(1);
+        cw.on = false; dev.loading = false; dev.bank = new Uint8Array(0); dev.deletes++;
+        if (dev.loseDelete) { dev.loseDelete = false; dev.statuses.push("6:lost"); return; }
+        return st(0);
+      }
       return st(9);
     }
     const output = { id: "fake-out" + tag, name, type: "output", state: "connected", connection: "open",
@@ -524,18 +531,31 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   await linkDone(page);
   check(/try again/i.test(await txt(page, "#link-alert")) && /no reels of yours/.test(await txt(page, "#link-alert")),
         "the cable pulled during a load: the link dropped, try again, and the FM-1 may have no reels of yours now", await words(page));
-  await page.waitForTimeout(300);                 // (the FM-1 has ended the load by now; the platform still offers to resume it)
-  const n0 = await fm1(() => [window.fm1.begins, window.fm1.fresh, window.fm1.statuses.length]);
-  await fm1(() => { window.fm1.deaf = false; });
+  // pressed again after a stop (the FM-1 has ended that load by then; the platform's write is still open to be resumed):
+  // the load starts from a write of its own, so nothing of the old one is met, and no fault is said
+  const k = async () => fm1(() => ({ fresh: window.fm1.fresh, n: window.fm1.statuses.length, beginFrames: window.fm1.beginFrames, begins: window.fm1.begins, resumed: window.fm1.resumed }));
+  const again = async (what) => {
+    await page.waitForTimeout(300);
+    const k0 = await k();
+    await fm1(() => { window.fm1.deaf = false; });
+    await press(page, "#load");
+    await linkDone(page);
+    const got = await fm1(() => ({ dev: Array.from(window.fm1.bank), begins: window.fm1.begins, fresh: window.fm1.fresh, resumed: window.fm1.resumed, st: window.fm1.statuses.slice() }));
+    const st = got.st.slice(k0.n).filter((x) => !/^[012]:/.test(x)), w = await words(page);   // (but the list, reads and sums)
+    check(same(got.dev, loaded) && got.begins - k0.begins === 1 && got.fresh - k0.fresh === 1 && got.resumed === k0.resumed && st[0] === "6:0" && !st.some((x) => /^[45]:6/.test(x)) &&
+          /Loaded 2 reels/.test(w) && !/memory|refused|fault/.test(w),
+          `${what}, then Load pressed again: a write of its own (the old one ended first), loaded at once, no fault said`,
+          `begins +${got.begins - k0.begins}, fresh +${got.fresh - k0.fresh}, ${st.slice(0, 4).join(" ")}; ${w}`);
+  };
+  await again("the cable pulled mid-load");
+  // the begin heard, then nothing (the cable out before the first data frame was written), past the FM-1's five seconds
+  await fm1(() => { window.fm1.dropAfter = 0; });
   await press(page, "#load");
   await linkDone(page);
-  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), begins: window.fm1.begins, fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
-  check(same(got.dev, loaded) && got.begins - n0[0] === 2 && got.fresh - n0[1] === 1 && got.st.slice(n0[2]).includes("4:6") && /Loaded 2 reels/.test(await words(page)),
-        "pressed again: the write resumed, the FM-1 refused it (it had ended that load), so it began afresh and loaded",
-        `begins +${got.begins - n0[0]}, fresh +${got.fresh - n0[1]}, ${got.st.slice(n0[2], n0[2] + 4).join(" ")}; ${await words(page)}`);
+  check(/no reels of yours/.test(await txt(page, "#link-alert")), "the cable pulled just after the begin: said", await words(page));
+  await again("the begin answered and then nothing, past its five seconds");
 
   // the write ended on the device partway (switched off and on, a delete from elsewhere): one fresh begin, and loaded
-  const k = async () => fm1(() => ({ fresh: window.fm1.fresh, n: window.fm1.statuses.length, beginFrames: window.fm1.beginFrames }));
   let k0 = await k();
   await fm1(() => { window.fm1.endAfter = 3; });
   await press(page, "#load");
@@ -551,18 +571,13 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   const sevens = got.slice(k0.n).filter((x) => x === "4:7").length;
   check(!(await state(page)).link.busy && sevens >= 1 && sevens <= 8 && /ended/.test(await txt(page, "#link-alert")),
         "a write that keeps ending on the FM-1: the page stops after a few frames and says so", `${sevens} refused frames; ${await words(page)}`);
-  await fm1(() => { window.fm1.endAlways = false; window.fm1.dropAtCommit = true; });
+  await fm1(() => { window.fm1.endAlways = false; });
+  await again("a write that kept ending");
+  await fm1(() => { window.fm1.dropAtCommit = true; });
   await press(page, "#load");
   await linkDone(page);
-  await page.waitForTimeout(300);
-  k0 = await k();
-  await fm1(() => { window.fm1.deaf = false; });
-  await press(page, "#load");
-  await linkDone(page);
-  got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
-  check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:6") && got.fresh - k0.fresh === 1 && /Loaded 2 reels/.test(await words(page)),
-        "a commit unheard and the load lapsed: the resumed commit refused (6), so a fresh begin, and loaded (not called refused)",
-        `${got.st.slice(k0.n, k0.n + 4).join(" ")}; fresh +${got.fresh - k0.fresh}; ${await words(page)}`);
+  check(/no reels of yours/.test(await txt(page, "#link-alert")), "the cable pulled at the commit: said", await words(page));
+  await again("the commit unheard and the load lapsed");
   k0 = await k();
   await fm1(() => { window.fm1.loseCommit = true; });
   await press(page, "#load");
@@ -570,6 +585,16 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   got = await fm1(() => ({ dev: Array.from(window.fm1.bank), st: window.fm1.statuses.slice() }));
   check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:lost") && got.st.slice(k0.n).includes("2:0") && /Loaded 2 reels/.test(await words(page)),
         "a commit done whose answer was lost: the FM-1's sum shows the bank there, and it says loaded", `${got.st.slice(-4).join(" ")}; ${await words(page)}`);
+  k0 = await k();
+  await fm1(() => { window.fm1.refuse = true; window.fm1.loseCommit = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  got = await fm1(() => ({ fresh: window.fm1.fresh, st: window.fm1.statuses.slice(), n: window.fm1.bank.length }));
+  check(/refused/.test(await txt(page, "#link-alert")) && got.fresh - k0.fresh === 2 && got.n === 0,
+        "a bank refused whose answer was lost (7 on the commit again, no such bank there): loaded once more from the start, and its refusal said",
+        `fresh +${got.fresh - k0.fresh}; ${got.st.slice(k0.n).filter((x) => /^[25]/.test(x)).join(" ")}; ${await words(page)}`);
+  await fm1(() => { window.fm1.refuse = false; });
+  await again("a bank refused");
   await fm1(() => { window.fm1.limit = 1000; });
   await press(page, "#load");
   await linkDone(page);
@@ -583,18 +608,24 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
         "a begin slower than its wait (the erase): sent again meanwhile, harmlessly (one fresh write), and loaded",
         `${got.frames - k0.beginFrames} begins sent, fresh +${got.fresh - k0.fresh}; ${await words(page)}`);
   await fm1(() => { window.fm1.beginMs = 0; });
-  // a commit frame lost once: sent again within the FM-1's five seconds it is taken; after them the FM-1 has ended the
-  // load and answers 6, which is not the bank refused: one fresh begin, and loaded
-  for (const [lapseAfter, what, fresh] of [[3000, "within the lapse: taken on the second try", 1], [150, "after the lapse: 6 on the retry, a fresh begin", 2]]) {
+  // a commit frame lost: sent again within the FM-1's five seconds (the second send) it is taken; the third send comes
+  // after them, the FM-1 has ended the load and answers 6, which is not the bank refused: one more load, from the start
+  for (const [times, what, fresh] of [[1, "once, sent again inside its five seconds: taken", 1], [2, "twice, the third after its five seconds: 6, and loaded once more from the start", 2]]) {
     k0 = await k();
-    await page.evaluate((l) => Object.assign(window.fm1, { unheardCommit: true, lapseAfter: l }), lapseAfter);
+    await page.evaluate((t) => { window.fm1.unheardCommit = t; }, times);
     await press(page, "#load");
     await linkDone(page);
     got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
     check(same(got.dev, loaded) && got.st.slice(k0.n).includes("5:unheard") && got.fresh - k0.fresh === fresh && /Loaded 2 reels/.test(await words(page)),
-          `a commit frame lost once, ${what}; loaded`, `fresh +${got.fresh - k0.fresh}; ${got.st.slice(k0.n).filter((x) => x.startsWith("5")).join(" ")}; ${await words(page)}`);
+          `a commit frame lost ${what}; loaded`, `fresh +${got.fresh - k0.fresh}; ${got.st.slice(k0.n).filter((x) => x.startsWith("5")).join(" ")}; ${await words(page)}`);
   }
-  await fm1(() => { window.fm1.lapseAfter = Infinity; });
+  await fm1(() => { window.fm1.unheardCommit = 3; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/stopped answering/.test(await txt(page, "#link-alert")) && /no reels of yours/.test(await txt(page, "#link-alert")),
+        "a commit never heard: stopped answering, and the FM-1 has no reels of yours", await words(page));
+  await fm1(() => { window.fm1.unheardCommit = 0; });
+  await again("the commit never heard");
   // a 7 with next 0 on the very first data frame: a fresh begin too
   k0 = await k();
   await fm1(() => { window.fm1.endAfter = 0; });
@@ -603,35 +634,58 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh }));
   check(same(got.dev, loaded) && got.fresh - k0.fresh === 2 && /Loaded 2 reels/.test(await words(page)),
         "the write ended before its first frame (7, next 0, at 0): a fresh begin, and loaded", `fresh +${got.fresh - k0.fresh}; ${await words(page)}`);
-  // 6 in the data after the fresh begin too: said as the link, not the memory
+  // 6 in the data: one more load from the start whatever came before it; there too, on a pass with every answer
+  // first time and promptly, it is said as the memory
+  k0 = await k();
   await fm1(() => { window.fm1.dataSix = true; });
   await press(page, "#load");
   await linkDone(page);
-  check(/memory/.test(await txt(page, "#link-alert")) && !/refused/.test(await txt(page, "#link-alert")),
-        "6 in the data on a clean pass (every answer first time, promptly): said as the memory", await words(page));
-  await fm1(() => { window.fm1.dataSix = false; window.fm1.deafBegin = true; });
+  got = await fm1(() => window.fm1.fresh);
+  check(/memory/.test(await txt(page, "#link-alert")) && !/refused/.test(await txt(page, "#link-alert")) && got - k0.fresh === 2,
+        "6 in the data: loaded once more from the start, and 6 again on that clean pass said as the memory", `fresh +${got - k0.fresh}; ${await words(page)}`);
+  await fm1(() => { window.fm1.dataSix = false; });
+  await again("its memory refusing");
+  await fm1(() => { window.fm1.deafDelete = true; });
   await press(page, "#load");
   await linkDone(page);
-  check(/may still have its old reels/.test(await txt(page, "#link-alert")) && /REELS LOAD STOPPED/.test(await txt(page, "#link-alert")),
-        "a begin never answered: it may still have its old reels, and how to tell", await words(page));
+  check(/may still have its old reels/.test(await txt(page, "#link-alert")) && /REELS CLEARED/.test(await txt(page, "#link-alert")),
+        "the load's first request never answered: it may still have its old reels, and how to tell", await words(page));
+  await fm1(() => { window.fm1.deafDelete = false; });
+  await again("the load's first request never answered");
+  await fm1(() => { window.fm1.deafBegin = true; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/stopped answering/.test(await txt(page, "#link-alert")) && /no reels of yours/.test(await txt(page, "#link-alert")) && !/old reels/.test(await txt(page, "#link-alert")),
+        "the begin never answered (its old reels were cleared just before): stopped answering, no reels of yours", await words(page));
   await fm1(() => { window.fm1.deafBegin = false; });
-  // answers lost along the way: each pass that was not clean ends loaded, never as "refused"
+  await again("the begin never answered");
+  await fm1(() => { window.fm1.unheardData = 3; });
+  await press(page, "#load");
+  await linkDone(page);
+  check(/stopped answering/.test(await txt(page, "#link-alert")) && /no reels of yours/.test(await txt(page, "#link-alert")),
+        "a data frame never heard (three sends): stopped answering, no reels of yours", await words(page));
+  await again("a data frame never heard");
+  // frames and answers lost along the way, with the FM-1's five seconds as they are: inside them the load goes on;
+  // past them (a third send) the FM-1 has ended it, and it is loaded once more from the start; never "refused"
   for (const [what, set, fresh] of [
-    ["a begin's answer lost", { loseBegin: true }, 1],
-    ["a data frame unheard once", { unheardData: true }, 1],
+    ["the first request's answer lost", { loseDelete: true }, 1],
+    ["a begin's answer lost once", { loseBegin: 1 }, 1],
+    ["a begin's answers lost twice (the third after its five seconds)", { loseBegin: 2 }, 2],
+    ["a data frame unheard once", { unheardData: 1 }, 1],
+    ["a data frame unheard twice (the third send after its five seconds)", { unheardData: 2 }, 2],
     ["a middle frame's answer lost once", { loseData: "mid", loseTimes: 1 }, 1],
-    ["a middle frame's answer lost twice", { loseData: "mid", loseTimes: 2 }, 1],
+    ["a middle frame's answers lost twice (the third after its five seconds)", { loseData: "mid", loseTimes: 2 }, 2],
     ["the last frame's answer lost once", { loseData: "last", loseTimes: 1 }, 1],
     ["the last frame's answers lost twice, the third after the FM-1's five seconds (sent again, no bytes: no new five seconds)",
-     { loseData: "last", loseTimes: 2, lapseAfter: 400 }, 2]]) {
+     { loseData: "last", loseTimes: 2 }, 2]]) {
     k0 = await k();
     await page.evaluate((o) => Object.assign(window.fm1, o), set);
     await press(page, "#load");
     await linkDone(page);
     got = await fm1(() => ({ dev: Array.from(window.fm1.bank), fresh: window.fm1.fresh, st: window.fm1.statuses.slice() }));
-    check(same(got.dev, loaded) && got.fresh - k0.fresh === fresh && /Loaded 2 reels/.test(await words(page)),
+    check(same(got.dev, loaded) && got.fresh - k0.fresh === fresh && /Loaded 2 reels/.test(await words(page)) && !/memory|refused|fault/.test(await words(page)),
           `${what}: loaded`, `fresh +${got.fresh - k0.fresh}; ${got.st.slice(k0.n).filter((x) => !x.startsWith("4:0")).join(" ")}; ${await words(page)}`);
-    await fm1(() => Object.assign(window.fm1, { lapseAfter: Infinity, loseData: "", loseTimes: 0 }));
+    await fm1(() => Object.assign(window.fm1, { loseData: "", loseTimes: 0 }));
   }
 
   await fm1(() => { window.fm1.slowMs = 6; });

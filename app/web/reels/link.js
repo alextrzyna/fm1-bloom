@@ -11,40 +11,57 @@
 // none, nomidi, denied, other, two, old, big, refused, ended, dropped, flash, odd).
 //
 // The waits: a request is given 3 s before it is sent again, three times in all (the companion page gives 1 s), so a
-// data frame or a commit lost is sent again within the FM-1's five seconds (a commit needs a few hundred
+// data frame or a commit lost once is sent again within the FM-1's five seconds (a commit needs a few hundred
 // milliseconds: TAPE checks the whole bank). A begin is answered only once the FM-1 has erased the sectors the bank
 // will cover (up to 38: about a second expected): it is given 3.5 s a send, five sends, as a begin sent again while
-// it erases is harmless (the same begin answers where the write stands). So silence costs at most 17.5 s at a begin,
-// 9 s at a data frame and 9 s at the commit before the page says so. window.reelsLinkMs, if set, is a test's shorter
-// wait (every time here scales with it).
+// it erases is harmless (the same begin answers where the write stands). So silence costs at most 9 s at the delete,
+// 17.5 s at a begin, 9 s at a data frame and 9 s at the commit before the page says so. window.reelsLinkMs, if set, is
+// a test's shorter wait (every time here scales with it).
 //
-// A 6 from the FM-1 means either "I gave up this load" (five seconds without a byte written, its lapse) or "the bank
-// does not check" (TAPE's rules) or "my memory refused". The page tells them apart by one rule: a pass (a begin, its
-// data, its commit) is CLEAN when every request in it was answered on its first send and no two answers came 4 s or
-// more apart, so the FM-1 cannot have lapsed in it. A 6 at the end of a clean pass is the FM-1's own: at the commit,
-// "checked the bank and refused it"; in the data, its memory. A 6 at the end of a pass that was not clean is a lapse:
-// on the first pass, one fresh begin; on the second, the words that it gave up. A write gone on the FM-1 (7 with next
-// 0: switched off and on, another page or tool) begins afresh once too; a 7 at the commit (its answer lost, sent
-// again) asks for the FM-1's sum; frames that do not move the write on stop it. Walked through:
+// A load is a delete, a begin, the data, a commit. The delete is there for what it ends: the platform keeps a write
+// open to be resumed by the same begin, but the FM-1 gives a load up (and has no reels then) five seconds after the
+// last byte it wrote, and nothing in a begin's answer tells a write resumed from one started. After a delete answered
+// 0 there is no write, so the begin starts one anew, whatever went before: a load never meets what an earlier one left.
+// A 6 from the FM-1 then means "I gave up this load" (its five seconds), "the bank does not check" (TAPE's rules) or
+// "my memory refused". One rule tells them apart: a pass is CLEAN when its begin, each data frame and its commit were
+// answered on their first send and no two answers came 4 s or more apart, so the FM-1 cannot have given it up. Only
+// the commit's 6 at the end of a clean pass is "checked the bank and refused it". Any other 6, a write gone on the
+// FM-1 (7 with next 0: switched off and on, another page or tool), or a commit out of order whose bank is not there
+// (7, and its sum does not match), brings the whole load once more from its delete; the same a second time is said:
+// the memory for a data 6 on a clean pass, else that the FM-1 gave the load up or ended it. A commit's 7 whose sum
+// does match is the bank loaded, its answer lost. Frames that do not move the write on stop it. Walked through (5 s:
+// the FM-1's five seconds, counted from the begin's answer and from each frame written; a frame sent again is sent
+// 3 s after the last, so the second send is inside them and the third is not):
 //   what happens                                   what the person reads                       what the FM-1 holds
 //   all well (a clean pass)                        Loaded N reels                              the new reels
-//   a begin's answer lost                          Loaded (the begin again resumes)            the new reels
-//   a begin never answered (cable out)             did not answer; may still have its old     its old reels, or none
-//                                                  reels; REELS LOAD STOPPED means none        (if it heard and lapsed)
-//   a data frame unheard, or its answer lost       Loaded (sent again: not written twice)      the new reels
-//     once or twice, inside its five seconds
-//   the last frame's answers lost twice, the       Loaded (the commit's 6 ends a pass that     the new reels
-//     third after its five seconds                 was not clean: one fresh begin)
-//   the commit lost once, sent again inside 5 s    Loaded                                      the new reels
-//   the commit lost once, sent again after 5 s     Loaded (6 on a resend: a fresh begin)       the new reels
-//   the commit's answer lost                       Loaded (7 on the resend; its sum matches)   the new reels
-//   switched off and on mid-load (7, next 0)       Loaded (one fresh begin), or "ended" if it  the new reels, or none
-//                                                  happens again
-//   the cable out for good mid-load                stopped answering; gives up after 5 s and   none
+//   the delete never answered (cable out)          did not answer; may still have its old      its old reels, or none
+//                                                  reels; REELS CLEARED means none             (if it heard)
+//   the delete's answer lost once or twice         Loaded (a delete again changes nothing)     the new reels
+//   the begin unheard (up to four times), or its   Loaded (the begin again answers the same)   the new reels
+//     answer lost once
+//   the begin's answer lost twice or more          Loaded, at the second go (6 in the data)    the new reels
+//   the begin never answered                       stopped answering; it has none of your      none (the delete)
+//                                                  reels
+//   a data frame unheard once, or its answer       Loaded (sent again: not written twice)      the new reels
+//     lost once
+//   a data frame unheard twice, or its answer      Loaded, at the second go (6 in the data,    the new reels
+//     lost twice (the last frame's too)            or at the commit of a pass not clean)
+//   a data frame never heard (three sends)         stopped answering; gives up after 5 s and   none
 //                                                  then has none of your reels
-//   a lapse on the fresh pass too                  the link dropped and it gave up the load    none
+//   the commit unheard once                        Loaded                                      the new reels
+//   the commit unheard twice                       Loaded, at the second go (its 6 ends a      the new reels
+//                                                  pass that was not clean)
+//   the commit never heard                         stopped answering; has none of your reels   none
+//   the commit's answer lost                       Loaded (7 on the next send; the sum is it)  the new reels
+//   a refusal's answer lost (7; no such sum)       at the second go: refused, or Loaded        none, or the new reels
+//   switched off and on mid-load (7, next 0)       Loaded, at the second go; "ended" if it     the new reels, or none
+//                                                  happens again
+//   6 at both goes, either pass not clean          the link dropped and it gave up the load    none
 //   a bank TAPE refuses (clean pass, commit 6)     checked the bank and refused it             none
-//   its memory refuses (clean pass, data 6)        could not keep the reels in its memory      none
+//   its memory refuses (6 in the data, twice,      could not keep the reels in its memory      none
+//     the second pass clean)
+//   Load pressed again after any stop above        as a first load: the delete ends what was   as above
+//                                                  left, and the begin starts anew
 import { Companion, CompanionError, findCompanions, crc32 } from "../companion/companion.js";
 import { bankRoom } from "./bank.js";
 
@@ -103,7 +120,7 @@ export function link(where) {
   }
   let loading = false, starting = false;         // (what "stopped answering" means depends on them)
   const dropped = () => starting ? new LinkError("dropped",
-    `${The} did not answer when the load began. It may still have its old reels; if its screen says REELS LOAD STOPPED, ` +
+    `${The} did not answer when the load began. It may still have its old reels; if its screen says REELS CLEARED, ` +
       `it has none. ${where === "emu" ? "Keep its tab open and switched on" : "Check its USB cable"}, and try again.`) :
     new LinkError("dropped", where === "emu" ?
     `The emulator stopped answering${loading ? " partway through the load" : ""}. Keep its tab open and switched on, and try again.` :
@@ -178,58 +195,53 @@ export function link(where) {
     } finally { d.c.tries = TRIES; d.c.timeout = WAIT(); }
   }
 
-  // the bank, whole: begin (it resumes a write cut short), the data in order, commit; onProgress(bytes gone, all).
-  // What a 6 means is the rule in the header
+  // one go at the bank, from its delete to its commit (the header: why the delete, and the rule for a 6). Nothing
+  // when the bank is loaded; or, when the FM-1 gave the load up, lost the write or refused in the data, the error to
+  // say if that ends the second go too. Whatever else stops it is thrown
+  async function pass(d, bytes, crc, onProgress, first) {
+    const n = bytes.length, p = { clean: true };
+    let st, b;
+    starting = first;                            // (only here may the FM-1 still have its old reels)
+    try { [st] = await step(d, DELETE, [], {}); }
+    finally { starting = false; }
+    if (st) throw words(st, "begin", n);
+    p.at = performance.now();
+    [st] = await step(d, BEGIN, [...p32(n), ...p32(crc)], p, BEGIN_WAIT(), BEGIN_TRIES);
+    if (st) {                                    // (its reels were cleared a moment ago)
+      const e = words(st, "begin", n);
+      e.message += ` ${The} has no reels of yours now.`;
+      throw e;
+    }
+    if (onProgress) onProgress(0, n);
+    for (let next = 0, stuck = 0; next < n;) {
+      [st, b] = await step(d, DATA, [...p32(next), ...bytes.subarray(next, next + CHUNK)], p);
+      const now = b.length >= 4 ? u32(b, 0) : 0;
+      if (st === 7 && now === 0) return ended();
+      if (st === 6) return p.clean ? words(6, "data") : gaveUp();
+      if ((st && st !== 7) || b.length < 4) throw words(st, "data", n);
+      stuck = now > next ? 0 : stuck + 1;        // (7: it says where it stands, and it goes on from there)
+      if (stuck >= STUCK) throw ended();
+      next = now;
+      if (onProgress) onProgress(next, n);
+    }
+    [st] = await step(d, COMMIT, [], p);
+    if (st === 7) {                              // (out of order: sent again, its first answer lost, or the write gone)
+      const [s2, b2] = await op(d, SUM);
+      return !s2 && u32(b2, 0) === n && u32(b2, 4) === crc ? undefined : words(7);
+    }
+    if (st === 6 && !p.clean) return gaveUp();
+    if (st) throw words(st, "commit", n);
+  }
+
+  // the bank, whole; onProgress(bytes gone, all). A go that the FM-1 gave up is made once more, from the start
   async function load(bytes, onProgress) {
     const d = await found();
     if (bytes.length > d.room) throw words(4, "", bytes.length);
-    const crc = crc32(bytes), n = bytes.length;
+    const crc = crc32(bytes);
     loading = true;
     try {
-      for (let again = false; ; again = true) {
-        const pass = { clean: true, at: performance.now() };
-        let st, b;
-        starting = !again;
-        try { [st, b] = await step(d, BEGIN, [...p32(n), ...p32(crc)], pass, BEGIN_WAIT(), BEGIN_TRIES); }
-        finally { starting = false; }
-        if (st) throw words(st, "begin", n);
-        let next = u32(b, 0), stuck = 0, lapsed = false;
-        if (next > 0) pass.clean = false;        // (a write resumed: what came before is not this pass's)
-        if (onProgress) onProgress(next, n);
-        while (next < n) {
-          const at = next;
-          [st, b] = await step(d, DATA, [...p32(at), ...bytes.subarray(at, at + CHUNK)], pass);
-          const now = b.length >= 4 ? u32(b, 0) : 0;
-          if (st === 7 && now === 0) {           // the write gone on the FM-1
-            if (again) throw ended();
-            lapsed = true;
-            break;
-          }
-          if (st === 6) {
-            if (pass.clean) throw words(6, "data");
-            if (again) throw gaveUp();
-            lapsed = true;
-            break;
-          }
-          if ((st && st !== 7) || b.length < 4) throw words(st, "data", n);
-          stuck = now > at ? 0 : stuck + 1;      // (7: it says where it stands, and it goes on from there)
-          if (stuck >= STUCK) throw ended();
-          next = now;
-          if (onProgress) onProgress(next, n);
-        }
-        if (lapsed) continue;
-        [st] = await step(d, COMMIT, [], pass);
-        if (st === 7) {                          // (sent again, its first answer lost: the FM-1's sum says if it took it)
-          const [s2, b2] = await op(d, SUM);
-          if (!s2 && u32(b2, 0) === n && u32(b2, 4) === crc) return;
-        }
-        if (st === 6 && !pass.clean) {
-          if (again) throw gaveUp();
-          continue;
-        }
-        if (st) throw words(st, "commit", n);
-        return;
-      }
+      const stop = await pass(d, bytes, crc, onProgress, true) && await pass(d, bytes, crc, onProgress, false);
+      if (stop) throw stop;
     } finally { loading = false; }
   }
 
