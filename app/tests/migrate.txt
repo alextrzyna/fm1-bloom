@@ -86,3 +86,5 @@ wait 100
 expect track 5
 expect steps 2
 expect length 12
+# the flash as this test leaves it (run_tests.sh: the reel windows still erased after it)
+flash_dump out:migrate_end.flash

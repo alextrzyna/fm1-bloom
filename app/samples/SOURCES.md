@@ -13,5 +13,16 @@ recogniser's timings, then packed by `tools/reels.py` into `reels.inc` (8-bit mu
 | EARTH | "It's time for you to visit your mother earth." | The Adventures of Junior Raindrop (1948, US Forest Service) | `Adventur1948` |
 | SPRING | "Another year, another spring, and spring is the beginning of many things." | Spring Comes to a Pond (1952) | `SpringCo1952` |
 
-To use your own: put WAVs in this folder, list them in `reels.json` (`"slices": "auto"` cuts at pauses), run
-`tools/reels.py`, rebuild. About 27 seconds fit beside the firmware.
+To put your own in the firmware: put WAVs in this folder, list them in `reels.json` (`"slices": "auto"` cuts at pauses),
+run `tools/reels.py`, rebuild. About 27 seconds fit beside the firmware.
+
+To use your own without rebuilding, make them on the Reels page and load them onto the FM-1 (see the manual's "Your own
+reels"); they take REEL 6 to 13.
+
+## Where a player's own reels come from
+
+A player's reels are their own and are not part of this repository. When a sound comes from the
+Internet Archive the page offers only items marked public domain or CC0 there (`licenseurl`), keeps each reel's source
+(the item's title, its archive.org address and the licence it is marked with) and gives a list to copy for crediting what
+is loaded. A sound from a file or the microphone has no source to list. Nothing is sent to archive.org except the
+words searched for and the names of the items opened.

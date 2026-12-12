@@ -1,0 +1,44 @@
+# the tape track's reel is a place: the six films, then eight slots that are empty until a bank is loaded
+master 4096
+wait 2800
+listen
+tap SEQ
+turn ALGO 5
+wait 100
+expect track 6
+expect model 5
+tap EDIT
+wait 100
+shot places_edit.png
+expect decay 0
+expect reel 0
+turn K1 5
+wait 100
+expect reel 5
+expect reelslices 12
+turn K1 1
+wait 100
+expect reel 6
+expect reelslices 0
+wait 800
+said REEL EMPTY
+shot places_empty.png
+turn K1 8
+wait 100
+expect reel 0
+expect decay 14
+turn K1 -8
+wait 100
+expect reel 6
+tap SEQ
+wait 100
+tapkey w0
+expect steps 1
+wait 100
+wav places_empty.wav
+tap PLAY
+wait 1950
+tap PLAY
+wait 1500
+wavstop
+expect voices 0

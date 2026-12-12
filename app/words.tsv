@@ -4,3 +4,7 @@
 TEMPLATE	template
 K1 OCTAVE	knob 1, octave
 K2 WAVE	knob 2, wave
+LOADING REELS	loading reels from the computer
+REELS LOADED #	reels of your own loaded: #
+REELS CLEARED	reels of your own cleared
+REELS LOAD STOPPED	loading reels stopped: no reels of your own

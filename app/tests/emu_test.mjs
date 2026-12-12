@@ -2,13 +2,15 @@
 // screen's pixels, the lights, the screen reader's text and the sound that comes out.
 //   npm install playwright && npx playwright install chromium-headless-shell
 //   serve the built site (base/tools/make_site.py) on this computer, then: node emu_test.mjs http://127.0.0.1:PORT/emu/ SHOTS_DIR
-// MIDI is not in the emulator: bend, pedal, the controllers and MIDI clock are tested in the host simulator (run_tests.sh).
+// MIDI is not tested here (Web MIDI is taken away from every page: a real FM-1 may be on this computer): bend, pedal, the controllers and MIDI clock are tested in the host simulator (run_tests.sh).
 import { chromium } from "playwright";
 const URL = process.argv[2], SHOTS = process.argv[3];
 const res = [];
 const check = (ok, what, detail = "") => { res.push([!!ok, what]); console.log((ok ? "ok   " : "FAIL ") + what + (detail ? "  (" + detail + ")" : "")); };
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 1300 } });
+// a real FM-1 may be connected to this computer, and the emulator has its MIDI part: no page here may reach Web MIDI
+await ctx.addInitScript(() => { delete Navigator.prototype.requestMIDIAccess; });
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
@@ -126,6 +128,12 @@ m = await mark(); await white(7, 200); await sleep(400);
 check((await level(m)) > 0.01, "the sound with its new model still sounds");
 await turn(ALGO, -1); await sleep(200);
 check((await hash(120, 0, 240, 30)) === top0, "and back");
+// the tape's REEL past the films: the first of the player's eight places, which is empty until reels are loaded
+await turn(ALGO, 5); await sleep(200);
+await turn(K[0], 6); await sleep(300);
+check((await saidText()).includes("EMPTY"), "REEL 6 says EMPTY", JSON.stringify(await saidText()));
+await turn(K[0], -6); await turn(ALGO, -5); await sleep(200);
+check((await hash(120, 0, 240, 30)) === top0, "and the model is back");
 await quiet(4000);
 await press("OCT+"); await sleep(150);
 check((await hash(0, 0, 240, 30)) !== (await (async () => { await sleep(1500); return hash(0, 0, 240, 30); })()), "OCT+ shows its message, and it goes away");

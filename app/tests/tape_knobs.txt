@@ -1,0 +1,70 @@
+# A TAPE sound's knobs: REEL, TONE, SPEED and ECHO (the delay's amount, the FRACTURE page's own) on its first page;
+# HOLD and REVERSE, switches that say OFF and ON and flip with one click, and WOW on its second
+master 4096
+wait 2800
+listen
+turn PRESET 63
+wait 900
+expect patch 64
+expect model 5
+expect page 0
+said ECHO
+# knob 4 is ECHO
+turn K4 -99
+wait 400
+expect echo 0
+turn K4 5
+wait 400
+expect echo 5
+said ECHO 5
+unsaid REVERSE
+shot tape_page1.png
+# the second page: HOLD, REVERSE, WOW
+tap EDIT
+wait 900
+expect page 1
+said HOLD OFF. REVERSE OFF. WOW
+turn K1 1
+wait 400
+expect hold 99
+said HOLD ON
+turn K1 3
+wait 400
+expect hold 99
+turn K1 -1
+wait 400
+expect hold 0
+said HOLD OFF
+turn K2 1
+wait 400
+expect rev 99
+said REVERSE ON
+shot tape_page2.png
+turn K2 -2
+wait 400
+expect rev 0
+said REVERSE OFF
+turn K3 -99
+wait 400
+turn K3 4
+wait 400
+said WOW 4
+# knob 4 there is ROOM, the reverb's amount (the ROOM page's own)
+turn K4 -99
+wait 400
+expect room 0
+turn K4 7
+wait 400
+expect room 7
+said ROOM 7
+shot tape_page2_room.png
+# the delay's page has the same ECHO
+tap EDIT
+wait 900
+expect page 2
+said ECHO 5
+# BACKWARDS is still backwards
+turn PRESET 2
+wait 900
+expect patch 66
+expect rev 99

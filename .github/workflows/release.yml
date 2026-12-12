@@ -96,7 +96,12 @@ jobs:
         pkg=bloom                                       # <- yours
         [ -f "app/build/$pkg.fwsc" ]
         # <- yours: anything the tests need beside this repository, fetched at fixed commits
-        sh tests/run_tests.sh
+        # the Reels page's packer against the reference (bank_js_test) needs Node 22 or later and numpy: the platform's
+        # pinned Node and uv (tools/toolchain.lock, hash-checked) and uv.lock's numpy in base/.venv; BLOOM_STRICT=1
+        # makes a test that would be skipped for want of them fail
+        (cd base && tools/setup_toolchain.sh --only node,uv && UV_SYNC_ARGS="--group extras" tools/setup_toolchain.sh --only python)
+        export PATH="$PWD/base/.toolchain/node/bin:$PATH"
+        BLOOM_STRICT=1 sh tests/run_tests.sh
       packages: build/release-assets/*
 
   verify:

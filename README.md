@@ -26,6 +26,11 @@ runs the same firmware code on a computer.
 [The sequencer video](https://youtube.com/shorts/ptgQUpz_t0c) shows a pattern being made by hand, with each control lit as it is used, and then
 the demo song that comes with BLOOM: six tracks and six patterns, played by the FM-1 alone.
 
+[Your own sounds on the tape](https://youtu.be/_W_J7LvF2oY) follows a sound from the Internet Archive to a song: a
+search on the Reels page finds a film of 1950, a passage is cut into slices, three are kept and loaded onto the FM-1,
+and there they are sound 81, a key a slice, and steps on the sequencer's tape track. The music under it is BLOOM,
+and its voice is the reel being made.
+
 [Another video](https://youtube.com/shorts/9cYPNDdh0mE) shows the screen with every part at once: strips of sand, one a part,
 each moved by how loud its part is.
 
@@ -43,7 +48,7 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
 | **BOWL** | Bowls, bars and glass: a few tuned modes, struck or bowed. Singing bowls, glass harp, vibes, marimba, music box. | Lean on a held key and the bow takes over |
 | **DRUM** | One resonant drum voice with a pitch fall and noise: kicks, snares, 808 bass, zaps. | Velocity; a long one is a bass that stops with its key |
 | **KIT** | Twelve drums across the octave, one per note. | Any octave: C kick, D snare, F♯ hat, G♯ crash |
-| **TAPE** | Six reels of narration from public-domain films, cut by word. Each key is a word; hold it and the tape runs on. Speed, reverse, tone and wow. | Keys pick the word |
+| **TAPE** | Six reels of narration from public-domain films, cut by word, and eight places for reels of your own. Each key is a word; hold it and the tape runs on. Speed, reverse, tone and wow. | Keys pick the word |
 
 - **67 sounds** in 80 slots, all editable and saved to the FM-1.
 - **Eight resonator voices, ten drum voices and four tape voices**, shared between the two cores of the FM-1's
@@ -51,6 +56,11 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
 - **Velocity and pressure from the FM-1's own keys.** Pressure is the bow.
 - **Fracture delay:** a tempo delay whose repeats can break into pitched grains.
 - **A room** from small to very large, with a freeze on the FX button.
+- **Your own reels:** a web page ([Reels](app/web/reels/index.html), with the site) takes a sound from a file, the
+  microphone or the Internet Archive, trims it, cuts it into slices and lets you wear it down as you choose (a third
+  of the rate and four bits are allowed): the tape holds about 13 seconds at the films' quality and up to about a
+  minute at its most worn. You hear it as the FM-1 will, and load it onto the FM-1 over USB from Chrome or Edge. See
+  [the manual](app/docs/MANUAL.md) and [the file format](app/docs/REELS-FORMAT.md).
 - **Tape wow** over the whole output, for the sound of an old machine.
 - **A screen that shows the sound:** sand on a vibrating plate (Chladni's figures), thrown about while a note
   sounds and settling on the lines as it rings down. Each model has its own colour and pattern. When more than
@@ -113,9 +123,6 @@ The [manual](app/docs/MANUAL.md) has every knob of every model, the sound list a
 
 ## Roadmap
 
-- **Your own voices without rebuilding:** a web page that takes the WAVs you drop on it, cuts and packs them, and
-  sends them to the FM-1 over USB. Today, changing the reels means rebuilding the firmware
-  ([how](app/samples/SOURCES.md)), and about 27 seconds fit.
 - The sequencer: MIDI out, and locks that glide.
 - MIDI clock for the delay's time, and clock out.
 - The per-part filter, crusher, drive, ducking and sends on the panel.
@@ -134,13 +141,28 @@ an FM-1:
     python3 app/tools/demo.py --script /tmp/demo.txt
     app/build/host/bloom_host /tmp/demo.txt /tmp/out      # /tmp/out/demo.wav
 
+The site (the installer, the emulator, the manual and the Reels page) is built by BLOOM's own script, not the
+platform's `base/tools/publish_site.sh`, which leaves the Reels page out:
+
+    sh app/tools/make_site.sh PKG VERSION OUT_DIR          # the site in OUT_DIR, with reels/ (PKG: a release package)
+    sh app/tools/publish_site.sh VERSION [PACKAGE]         # builds it and pushes it to gh-pages
+
+Outside `run_tests.sh`, each with its use in its own header:
+
+    sh app/tests/same_renders.sh main                      # every render of the suite the same as main's
+    sh app/tests/reels_page.sh PLAYWRIGHT_DIR SHOTS_DIR    # the Reels page in a browser (Playwright; Web MIDI faked)
+    sh app/tools/build_reels.sh                            # the Reels page's preview, web/reels/tape.wasm (Emscripten)
+    cc -O2 -ffp-contract=off -Ibase/include -Iapp/dsp app/tests/tape_bench.c app/dsp/tape.c -lm -o app/build/host/tape_bench
+                                                           # what TAPE's render costs on this computer (a time)
+    node PLAYWRIGHT_DIR/words_trial.mjs DIR SAMPLES_DIR    # the cut-by-words trial (copied there first; see its header)
+
 | Where | What |
 |---|---|
 | `app/app.c` | The instrument: keys, knobs, screen, MIDI |
 | `app/dsp/res.c` | The resonators: strings, gongs, bowls, drums |
 | `app/dsp/fx.c` | Chorus, fracture delay, room, tape |
 | `app/dsp/tape.c` | The tape deck |
-| `app/samples/` | The reels and [where they come from](app/samples/SOURCES.md); `tools/reels.py` packs your own |
+| `app/samples/` | The reels and [where they come from](app/samples/SOURCES.md); `tools/reels.py` packs the films; the [Reels page](app/web/reels/index.html) makes your own |
 | `app/tools/presets.py` | The sounds |
 | `app/tools/partials.py`, `tuning_audit.py` | What each sound really sounds, against the key pressed |
 | `base/` | [fm1-base](https://github.com/charlesvestal/fm1-base), the platform, as a submodule |

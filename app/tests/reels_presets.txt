@@ -1,0 +1,114 @@
+# The person's reels as sounds of their own: with a bank loaded, PRESET goes on past 80, one sound a reel (81 is
+# REEL 6), a TAPE sound as VOICES is with that reel. Not kept by SAVE (the bank of 80 is as it was); gone with the bank.
+# The "@" lines are made into the companion's frames by tests/reels_check.py --frames, as reels_load.txt's are.
+master 4096
+wait 2800
+listen
+expect patch 1
+# no bank: PRESET wraps at 80, and a program change past 80 does nothing
+turn PRESET -1
+wait 100
+expect patch 80
+midi C0 50
+wait 100
+expect patch 80
+turn PRESET 1
+wait 100
+expect patch 1
+@put reels2.bank
+wait 100
+said REELS LOADED 2
+expect reels 2
+# now 80 sounds and two reels
+turn PRESET -1
+wait 900
+expect patch 82
+expect model 5
+expect decay 7
+said SOUND 82
+turn PRESET -1
+wait 900
+expect patch 81
+expect model 5
+expect decay 6
+said SOUND 81
+shot preset81.png
+turn PRESET -1
+wait 100
+expect patch 80
+turn PRESET 3
+wait 100
+expect patch 1
+# a program change reaches them (81 is program 80)
+midi C0 50
+wait 100
+expect patch 81
+# a key sounds the reel
+key w0 down 100
+wait 100
+expect voices >0
+key w0 up
+wait 1500
+# its reel and its model are its own: the REEL knob and ALGO leave them
+turn K1 3
+wait 100
+expect decay 6
+turn ALGO 1
+wait 100
+expect model 5
+# its other settings turn, and are nothing SAVE has to keep
+expect dirty 0
+turn K2 5
+wait 100
+expect dirty 0
+# the tape track finds them with PRESET, after its TAPE sounds
+tap SEQ
+wait 100
+turn ALGO 5
+wait 100
+expect track 6
+expect patch 64
+turn PRESET 4
+wait 100
+expect patch 81
+expect reel 6
+expect reelslices 15
+turn PRESET 1
+wait 100
+expect patch 82
+expect reel 7
+turn PRESET 1
+wait 100
+expect patch 64
+turn PRESET -2
+wait 100
+expect patch 81
+turn ALGO -5
+wait 100
+tap SEQ
+wait 100
+expect patch 81
+# saved with the project and there after a power cycle
+tap SAVE
+wait 3600
+reboot
+wait 2800
+expect reels 2
+expect patch 81
+expect model 5
+expect decay 6
+# the bank deleted under it: the sound is an empty reel, and PRESET leaves it for the 80
+@delete
+wait 100
+said REELS CLEARED
+expect patch 81
+key w0 down 100
+wait 100
+expect voices 0
+key w0 up
+turn PRESET 1
+wait 100
+expect patch 1
+turn PRESET -1
+wait 100
+expect patch 80

@@ -32,3 +32,14 @@ void app_say(const char *a, const char *b);
 
 #define APP_HOST_EXPECT
 int app_expect(const char *what, int *got);
+
+/* the person's own reels as one file a computer writes (the platform's companion service: fm1.toml companion = true;
+ * docs/REELS-FORMAT.md): "reels", laid over the spare flash's windows (reelmap.h), checked by TAPE before it counts */
+#define APP_FILES
+int app_file(uint32_t i, plat_file_info_t *f);
+int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n);
+int app_file_begin(uint32_t i, uint32_t size);
+int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n);
+int app_file_commit(uint32_t i, uint32_t size, uint32_t crc);
+int app_file_delete(uint32_t i);
+int app_file_busy(void);                 /* 1 while the sequencer plays: no bank written or deleted then */

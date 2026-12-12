@@ -1,0 +1,426 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0
+     BLOOM's Reels page: the person's own sounds made into reels for the tape track. Plain HTML and ES modules, served
+     with the site (tools/make_site.sh copies this folder in as reels/). No sound leaves the browser; the one other host
+     asked is archive.org, and only when the person searches it (archive.js). tape.wasm is made by tools/build_reels.sh. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reels · BLOOM</title>
+<meta name="description" content="Your own sounds on BLOOM's tape: trim them, cut them into slices, choose how worn they are, and hear them as the FM-1 will.">
+<link rel="stylesheet" href="../fonts/fonts.css">
+<style>
+/* the emulator's and the installer's colours (light: muted, accent and teal darkened for 4.5:1 on the cream) */
+:root { --ground: #faf4e8; --ink: #48392f; --muted: #6e5c4b; --rule: #e6dccb; --accent: #b84a1e; --teal: #1b776e; --card: #fffaf1;
+        --bad: #a3271b; --focus: #1f6fd1; --wave: #48392f; --tint: #f3e6d2; --on-accent: #fff; color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --ground: #1c1814; --ink: #f2e8d8; --muted: #b3a28e; --rule: #3a322a; --accent: #f28a5a; --teal: #4cc3b6;
+    --card: #26201b; --bad: #ff8a73; --focus: #79adff; --wave: #f2e8d8; --tint: #2f2720; --on-accent: #2a140a; color-scheme: dark; }
+}
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }         /* (over the buttons' display: hidden is hidden) */
+body { background: var(--ground); color: var(--ink); margin: 0; padding-inline: 16px; padding-block: 28px 48px;
+       font: 400 16px/1.55 "Barlow", "Helvetica Neue", Arial, sans-serif; }
+.skip { position: absolute; left: 16px; top: -100px; background: var(--ink); color: var(--ground); padding: 8px 14px; border-radius: 0 0 6px 6px; z-index: 2; }
+.skip:focus { top: 0; }
+main, body > header { max-width: 1080px; margin: 0 auto; }
+body > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1.2rem; margin-bottom: 1.4rem; }
+body > header .home { font: 700 1.05rem "Barlow Semi Condensed", "Barlow", sans-serif; letter-spacing: .06em; color: var(--ink); text-decoration: none; }
+body > header nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+body > header nav [aria-current] { color: var(--ink); text-decoration: none; font-weight: 600; }
+a { color: var(--accent); }
+h1 { font: 700 2.4rem/1.05 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .5rem; }
+h2 { font: 600 1.2rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .6rem; letter-spacing: .01em; }
+h2 .n { color: var(--accent); margin-right: .4em; font-variant-numeric: tabular-nums; }
+p { margin: 0 0 .8rem; }
+.lede { max-width: 62ch; font-size: 1.08rem; margin-bottom: 1.6rem; }
+.small, .hint { color: var(--muted); font-size: .9rem; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* the layout: the work on the left, the tape beside it; on a narrow screen one column, the tape after the sound */
+.grid { display: grid; gap: 1.2rem 2rem; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: "bring tape" "edit tape"; align-items: start; }
+.bring { grid-area: bring; } .edit { grid-area: edit; } .tape { grid-area: tape; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }   /* (in a short window it scrolls by itself: its Load button must be reachable) */
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bring" "tape" "edit"; } .tape { position: static; max-height: none; overflow-y: visible; } }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 14px; padding: 1rem 1.2rem 1.1rem; }
+.edit > .card + .card { margin-top: 1.2rem; }
+
+button, .btn { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--muted); border-radius: 8px; padding: .3em .85em;
+               cursor: pointer; min-height: 2.25em; display: inline-flex; align-items: center; gap: .4em; }
+button:disabled { opacity: .5; cursor: default; }
+button.main, .btn.main { background: var(--accent); color: var(--on-accent); border-color: var(--accent); border-radius: 999px; padding: .35em 1.2em; font-weight: 600; }
+.btn input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.btn:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem .8rem; align-items: center; }
+
+/* bring a sound */
+.drop { border: 2px dashed color-mix(in srgb, var(--muted) 55%, transparent); border-radius: 14px; padding: 1.1rem 1.2rem; text-align: left; }
+.drop.over { border-color: var(--accent); background: var(--tint); }
+.empty .drop { padding: 2.2rem 1.4rem; text-align: center; }
+.empty .drop .row { justify-content: center; }
+.drop p { margin: 0 0 .7rem; }
+#rec[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); color: #fff; }
+#alert { color: var(--bad); font-weight: 600; margin: .7rem 0 0; }
+#alert:empty, #note:empty { display: none; }
+#note { margin: .7rem 0 0; color: var(--muted); }
+
+/* the archive */
+.archive { margin-top: 1.2rem; }
+.archive .hint { max-width: 62ch; }
+#arc-form input { flex: 1 1 14rem; min-width: 0; font: inherit; color: var(--ink); background: var(--ground); border: 1px solid var(--muted); border-radius: 8px; padding: .35em .7em; }
+.archive .check { display: flex; gap: .5rem; align-items: flex-start; margin: .6rem 0 0; font-size: .92rem; }
+.archive .check input { width: 1.1rem; height: 1.1rem; margin: .2rem 0 0; accent-color: var(--accent); flex: none; }
+#arc-status { margin: .7rem 0 0; color: var(--muted); }
+#arc-status.bad, #arc-alert { color: var(--bad); font-weight: 600; }
+#arc-status:empty, #arc-said:empty, #arc-alert:empty, #arc-warn:empty, #arc-make-why:empty, #arc-cues-note:empty, #credits-said:empty { display: none; }
+#arc-results { list-style: none; margin: .6rem 0 0; padding: 0; border-top: 1px solid var(--rule); }
+#arc-results:empty { display: none; }
+#arc-results .result, #arc-cues .cue { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; padding: .45rem .3rem; border-bottom: 1px solid var(--rule); }
+#arc-results .result:hover, #arc-cues .cue:hover { background: var(--tint); }
+#arc-results .result:focus-visible, #arc-cues .cue:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+#arc-results .title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+#arc-results .what { display: block; color: var(--muted); font-size: .85rem; }
+#arc-more { margin-top: .6rem; }
+.archive .item h3 { font: 600 1.25rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: .4rem 0 .2rem; overflow-wrap: anywhere; }
+.archive .item p { margin: .5rem 0 0; }
+#arc-media { overflow-wrap: anywhere; }
+#arc-warn { border-left: 3px solid var(--accent); padding-left: .6rem; }
+#arc-said { border-left: 3px solid var(--teal); padding-left: .6rem; }
+#arc-alert { border-left: 3px solid var(--bad); padding-left: .6rem; }
+.archive .item > .row { margin-top: .6rem; }
+.archive .item > .row:has(> [hidden] + [hidden]) { display: none; }
+#arc-alert .btn, #arc-warn .btn { position: relative; display: flex; width: fit-content; margin-top: .5rem; font-weight: 400; color: var(--ink); }
+#arc-progress { display: block; width: 100%; height: 8px; margin: .6rem 0 0; accent-color: var(--accent); }
+#arc-words-box { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: .8rem; }
+#arc-words-box .find { display: block; font-weight: 600; margin-bottom: .3rem; }
+#arc-find, #arc-from { font: inherit; color: var(--ink); background: var(--ground); border: 1px solid var(--muted); border-radius: 8px; padding: .3em .6em; }
+#arc-find { width: 100%; }
+#arc-cues { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 17rem; overflow-y: auto; border-top: 1px solid var(--rule); overscroll-behavior: contain; }
+#arc-cues .cue { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); gap: .5rem; padding: .35rem .3rem; }
+#arc-cues .cue .at { color: var(--muted); font-size: .88rem; padding-top: .1rem; }
+#arc-cues .cue[aria-pressed="true"] { background: var(--tint); box-shadow: inset 3px 0 0 var(--accent); }
+#arc-cues .cue[aria-pressed="true"] .at { color: var(--accent); font-weight: 600; }
+#arc-make-row { margin-top: .8rem; }
+.sources { border-top: 1px solid var(--rule); padding-top: .8rem; margin-top: 1rem; }
+.sources h3 { font: 600 1.05rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .4rem; }
+#source-list { margin: 0 0 .6rem; padding-left: 1.1rem; font-size: .92rem; }
+#source-list li { overflow-wrap: anywhere; }
+#credits-said { margin: .5rem 0 0; }
+#credits-text { width: 100%; margin-top: .5rem; font: .85rem/1.4 ui-monospace, Menlo, monospace; color: var(--ink); background: var(--ground); border: 1px solid var(--rule); border-radius: 8px; }
+
+/* the tape: the meter and the reels */
+.meter { position: relative; height: 34px; border-radius: 17px; background: repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--rule) 70%, transparent) 9px 10px), var(--ground);
+         border: 1px solid var(--rule); overflow: hidden; margin: .2rem 0 .6rem; }
+.meter .seg { position: absolute; top: 0; bottom: 0; border-right: 2px solid var(--card); display: flex; align-items: center; padding-left: 6px;
+              font: 600 .78rem "Barlow Semi Condensed", "Barlow", sans-serif; letter-spacing: .04em; color: var(--on-accent); overflow: hidden; white-space: nowrap; }
+.meter .seg.head { background: var(--muted); padding: 0; }
+.meter .seg.a { background: var(--accent); } .meter .seg.b { background: var(--teal); color: #fff; }
+.meter .seg.sel { box-shadow: inset 0 0 0 3px var(--ink); }
+.meter .seg.past { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 70%, var(--card)) 0 5px, transparent 5px 11px); color: var(--ink); border-right: 0; }
+.meter .end { position: absolute; top: -2px; bottom: -2px; width: 3px; background: var(--ink); }
+#meter-text { margin: 0 0 .2rem; }
+#meter-text strong { font-weight: 600; }
+#meter-left { color: var(--muted); font-size: .92rem; margin: 0 0 .9rem; }
+.tape.over #meter-text strong { color: var(--accent); }
+#reels { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--rule); }
+#reels li { display: grid; grid-template-columns: 2.1rem minmax(0, 1fr) auto; gap: 0 .5rem; align-items: center; padding: .45rem 0; border-bottom: 1px solid var(--rule); }
+#reels li .slot { font: 700 1.05rem "Barlow Semi Condensed", "Barlow", sans-serif; color: var(--muted); text-align: center; }
+#reels li .pick { all: unset; cursor: pointer; display: block; min-width: 0; border-radius: 6px; padding: .1rem .3rem; }
+#reels li .pick:focus-visible { outline: 3px solid var(--focus); }
+#reels li .name { font: 600 1.05rem "Barlow Semi Condensed", "Barlow", sans-serif; letter-spacing: .05em; display: block; }
+#reels li .what { color: var(--muted); font-size: .85rem; display: block; font-variant-numeric: tabular-nums; line-height: 1.35; }
+#reels li .sw { display: inline-block; width: .6em; height: .6em; border-radius: 2px; margin-right: .45em; vertical-align: .05em; }
+#reels li .sw.a { background: var(--accent); } #reels li .sw.b { background: var(--teal); }
+#reels li[aria-current="true"] { background: var(--tint); }
+#reels li[aria-current="true"] .slot { color: var(--accent); }
+#reels li .acts { display: flex; gap: .2rem; }
+#reels li .acts button { min-height: 2rem; min-width: 2rem; padding: 0 .4rem; justify-content: center; border-color: var(--rule); }
+#reels:empty, #reels:empty + #reels-why { display: none; }
+#reels-why { margin: -.4rem 0 1rem; }
+#reels:empty ~ #play-how { display: none; }
+#play-how { border: 2px solid var(--accent); border-radius: 10px; padding: .8rem 1rem .3rem; margin: 0 0 1.2rem; }
+#play-how h3 { font: 600 1.05rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .4rem; }
+#play-how ol { margin: 0 0 .6rem; padding-left: 1.3rem; }
+#play-how li { margin-bottom: .25rem; }
+#clear-store { margin-top: .6rem; }
+.load { margin: 0 0 1rem; }
+#load-why { margin: .5rem 0 0; font-size: .9rem; color: var(--muted); }
+#load-why:empty, #link-status:empty, #link-alert:empty, #link-why:empty { display: none; }
+.load .ask { border: 1px solid var(--accent); border-radius: 10px; background: var(--tint); padding: .7rem .8rem .8rem; margin: .7rem 0 0; }
+.load .ask p { margin: 0 0 .6rem; }
+#link-progress { display: block; width: 100%; height: 8px; margin: .7rem 0 0; accent-color: var(--accent); }
+#link-status { margin: .6rem 0 0; border-left: 3px solid var(--teal); padding-left: .6rem; }
+#link-alert { margin: .6rem 0 0; color: var(--bad); font-weight: 600; border-left: 3px solid var(--bad); padding-left: .6rem; }
+.load .there { margin-top: .8rem; }
+.load .there button { font-size: .92rem; }
+button.plain { border: 0; background: none; padding: .2em 0; min-height: 0; color: var(--accent); text-decoration: underline; font-size: .9rem; margin-top: .4rem; }
+#link-why { margin: .5rem 0 0; }
+.tape.over #load-why { color: var(--ink); }
+.keep { border-top: 1px solid var(--rule); padding-top: .8rem; }
+.keep p { margin: .5rem 0 0; }
+
+/* shape it: the sound, its trim and its cuts */
+.namebox { display: flex; flex-wrap: wrap; gap: .3rem .8rem; align-items: baseline; margin: 0 0 .8rem; }
+.namebox label { color: var(--muted); font-size: .9rem; }
+#name { font: 700 1.6rem/1.1 "Barlow Semi Condensed", "Barlow", sans-serif; letter-spacing: .08em; width: 11.5ch; color: var(--ink);
+        background: transparent; border: 0; border-bottom: 2px solid var(--rule); padding: .1rem 0; text-transform: uppercase; }
+#name:focus { border-bottom-color: var(--accent); outline: none; }
+.wave { position: relative; height: 150px; border-radius: 10px; background: var(--ground); border: 1px solid var(--rule); touch-action: none; user-select: none; -webkit-user-select: none; overflow: hidden; }
+.wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wave .outside { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ground) 72%, transparent); pointer-events: none; }
+.wave .trim { position: absolute; top: 0; bottom: 0; width: 18px; margin-left: -9px; cursor: ew-resize; touch-action: none; }
+.wave .trim::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 4px; background: var(--ink); border-radius: 2px; }
+.wave .trim::after { content: ""; position: absolute; left: 3px; top: 50%; width: 12px; height: 28px; margin-top: -14px; background: var(--ink); border-radius: 4px; }
+.wave .cut { position: absolute; top: 0; bottom: 0; width: 20px; margin-left: -10px; cursor: ew-resize; touch-action: none; }
+.wave .cut::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.wave .cut span { position: absolute; left: 10px; top: 4px; min-width: 1.3rem; padding: 0 .25rem; border-radius: 0 5px 5px 0; background: var(--accent); color: var(--on-accent);
+                  font: 700 .75rem/1.25rem "Barlow Semi Condensed", "Barlow", sans-serif; text-align: center; }
+.wave .cut.first { cursor: default; pointer-events: none; }
+.wave .cut.first::before { display: none; }
+.wave .trim:focus-visible, .wave .cut:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.wave .busy { position: absolute; right: 8px; bottom: 6px; color: var(--muted); font-size: .85rem; }
+.under { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem 1rem; margin: .4rem 0 .9rem; }
+.ctl { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .6rem 1.4rem; margin: 0 0 .9rem; }
+.ctl label { display: grid; grid-template-columns: 1fr auto; gap: .1rem .6rem; align-items: center; font-size: .95rem; }
+.ctl label output { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9rem; }
+.ctl input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.ctl .check { display: flex; gap: .5rem; align-items: center; grid-column: 1 / -1; }
+.ctl .check input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+
+/* its wear */
+fieldset { border: 0; padding: 0; margin: 0 0 .9rem; min-width: 0; }
+legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
+.choices { display: grid; gap: .5rem; }
+.choices.rate { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choices.depth { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 520px) { .choices.rate { grid-template-columns: 1fr; } .choices.depth { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.choices label { position: relative; display: block; border: 1px solid var(--rule); border-radius: 10px; padding: .5rem .7rem .55rem; cursor: pointer; background: var(--ground); }
+.choices label:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--tint); }
+.choices label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.choices input { position: absolute; opacity: 0; }
+.choices b { display: block; font: 600 1.1rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; }
+.choices span { display: block; color: var(--muted); font-size: .85rem; line-height: 1.3; }
+#size { margin: 0; font-variant-numeric: tabular-nums; }
+#size strong { font-weight: 600; }
+
+/* hear it */
+.keys { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .7rem; }
+.keys button { flex-direction: column; gap: 0; min-width: 3.1rem; min-height: 3.3rem; justify-content: center; border-radius: 10px; border-color: var(--rule); background: var(--ground); touch-action: none; }
+.keys button b { font: 700 1.1rem/1 "Barlow Semi Condensed", "Barlow", sans-serif; }
+.keys button kbd { font: .75rem ui-monospace, Menlo, monospace; color: var(--muted); text-transform: uppercase; }
+.keys button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.keys button.on kbd { color: var(--on-accent); }
+#pv-status:empty { display: none; }
+#pieces-box { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: .8rem; }
+#pieces-box h3 { font: 600 1.05rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .3rem; }
+#pieces { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .3rem 1.2rem; }
+#pieces li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .1rem .6rem; padding: .3rem .5rem; border: 1px solid var(--rule); border-radius: 8px; }
+#pieces li.out { opacity: .62; }
+#pieces li input { accent-color: var(--accent); }
+#pieces li label { display: flex; gap: .45rem; align-items: center; font-weight: 600; }
+#pieces li .when { grid-column: 1; color: var(--muted); font-size: .88rem; }
+#pieces li button { grid-column: 2; grid-row: 1 / span 2; min-height: 2rem; padding: 0 .7rem; }
+#pv-status { border-left: 4px solid var(--accent); padding: .1rem 0 .1rem .8rem; margin: 0 0 .8rem; font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body class="empty">
+<a class="skip" href="#content">Skip to content</a>
+<header>
+  <a class="home" href="../">BLOOM</a>
+  <nav aria-label="Site"><a href="../emu/">Emulator</a><a href="../install/">Install</a><a href="./" aria-current="page">Reels</a><a href="../manual/">Manual</a></nav>
+</header>
+<main id="content" tabindex="-1">
+  <h1>Reels</h1>
+  <p class="lede">BLOOM's tape plays six reels of voices from old films. Here you make reels of your own: a word, a phrase or a
+    noise a key. The tape is short. Recorded as the films are, it holds about thirteen seconds; worn down to a third of the
+    rate and four bits, about a minute. What you keep, and how worn it is, is yours to choose.</p>
+
+  <div class="grid">
+    <section class="bring" aria-labelledby="bring-h">
+      <div class="drop" id="drop">
+        <h2 id="bring-h"><span class="n">1</span>Bring a sound</h2>
+        <p class="hint">Drop a sound file anywhere on the page, choose one, or record from the microphone. It stays on this computer.</p>
+        <div class="row">
+          <label class="btn main">Choose a file<input type="file" id="file" accept="audio/*,.wav,.mp3,.ogg,.oga,.flac,.m4a,.aac,.webm,.opus,.aif,.aiff"></label>
+          <button type="button" id="rec" aria-pressed="false">Record</button>
+          <span id="rec-time" class="small num" aria-live="off"></span>
+        </div>
+        <p id="alert" role="alert"></p>
+        <p id="note" role="status"></p>
+      </div>
+      <section class="card archive" id="archive" aria-labelledby="arc-h">
+        <h2 id="arc-h">Or find one in the archive</h2>
+        <p class="hint">BLOOM's films came from the Prelinger Archives on archive.org. Look there, or in all of archive.org's
+          films and sound, for a voice or a noise of your own. Only items marked public domain (or CC0) are offered: many
+          others there are free to use but not marked so, and they are left out. archive.org is sent the words you search
+          for and the names of what you open, nothing else.</p>
+        <form id="arc-form" class="row" role="search" aria-label="The archive">
+          <input id="arc-words" type="search" aria-label="Words to look for" placeholder="stars, rain, engines…" autocomplete="off" enterkeyhint="search">
+          <button type="submit" id="arc-search">Search</button>
+        </form>
+        <span class="check wide"><input type="checkbox" id="arc-wide"><label for="arc-wide">All of archive.org's films and sound, not only the Prelinger Archives</label></span>
+        <div id="arc-list">
+          <p id="arc-status" role="status"></p>
+          <ol id="arc-results" aria-label="What the search found"></ol>
+          <button type="button" id="arc-more" hidden>More</button>
+        </div>
+        <div class="item" id="arc-item" hidden>
+          <button type="button" class="plain" id="arc-back">← The results</button>
+          <h3 id="arc-title" tabindex="-1"></h3>
+          <p id="arc-meta" class="small"></p>
+          <p id="arc-media" class="num"></p>
+          <p id="arc-warn"></p>
+          <div class="row"><button type="button" class="main" id="arc-fetch" hidden></button><button type="button" id="arc-stop" hidden>Cancel</button></div>
+          <progress id="arc-progress" max="1" value="0" aria-label="How much of the sound has come" hidden></progress>
+          <p id="arc-said" role="status"></p>
+          <p id="arc-alert" role="alert"></p>
+          <div id="arc-words-box" hidden>
+            <label for="arc-find" class="find">Find words in it</label>
+            <input id="arc-find" type="search" autocomplete="off" aria-describedby="arc-cues-note">
+            <p id="arc-cues-note" class="small"></p>
+            <ol id="arc-cues" aria-label="Its words, as archive.org's transcript has them"></ol>
+          </div>
+          <p id="arc-from-box" hidden><label for="arc-from">It has no transcript: take up to 75 s from</label>
+            <input id="arc-from" value="0:00" size="6" autocomplete="off" inputmode="decimal"> and trim it by ear.</p>
+          <div class="row" id="arc-make-row"><button type="button" id="arc-make" disabled>Make a reel of it</button><span id="arc-make-why" class="small"></span></div>
+        </div>
+      </section>
+    </section>
+
+    <section class="tape card" id="tape" aria-labelledby="tape-h">
+      <h2 id="tape-h">The tape</h2>
+      <div class="meter" id="meter" role="meter" aria-valuemin="0" aria-valuemax="155432" aria-valuenow="0" aria-label="Bytes used of the tape"></div>
+      <p id="meter-text" class="num"></p>
+      <p id="meter-left" class="num"></p>
+      <ol id="reels" aria-label="The reels, in the order the FM-1's PRESET knob finds them" aria-describedby="reels-why"></ol>
+      <p id="reels-why" class="small">The numbers are the sounds on the FM-1: its own are 1 to 80, and your reels come
+        after them, 81 to 88, in this order.</p>
+      <div id="play-how">
+        <h3 id="play-how-h">To play them on the FM-1</h3>
+        <ol aria-labelledby="play-how-h">
+          <li>Load them: the button below.</li>
+          <li>Turn <b>PRESET</b> up past 80. The next sound is <b>81 <span id="play-first">and your reel's name</span></b>.</li>
+          <li>Play from the lowest F: each key is a slice.</li>
+        </ol>
+        <p class="small">TONE, SPEED and REVERSE work on a reel's sound until the FM-1 is switched off: SAVE keeps
+          sounds 1 to 80 only. To keep a reel worn, slow or backwards, turn REEL on a TAPE sound (64 to 67) past the
+          films: your reels are 6 to 13 there.</p>
+      </div>
+      <div class="load" id="link">
+        <div class="row">
+          <button type="button" class="main" id="load" disabled>Load onto the FM-1</button>
+          <button type="button" id="try-emu" disabled>Try in the emulator</button>
+        </div>
+        <p id="load-why"></p>
+        <p id="link-why" class="small"></p>
+        <div class="ask" id="link-ask" role="group" aria-labelledby="link-ask-text" hidden>
+          <p id="link-ask-text"></p>
+          <div class="row"><button type="button" class="main" id="link-go">Load them</button><button type="button" id="link-cancel">Not now</button></div>
+        </div>
+        <progress id="link-progress" max="1" value="0" aria-label="How much of the reels has gone" hidden></progress>
+        <p id="link-status" role="status"></p>
+        <p id="link-alert" role="alert"></p>
+        <div class="row there">
+          <button type="button" id="read">Read from the FM-1</button>
+          <button type="button" id="clear-fm1">Clear the FM-1's reels</button>
+        </div>
+        <button type="button" class="plain" id="link-other" hidden>Use the emulator for these instead</button>
+      </div>
+      <div class="keep">
+        <div class="row">
+          <button type="button" id="save-file">Save to a file</button>
+          <label class="btn">Open a file<input type="file" id="open-file" accept=".bloomreels"></label>
+        </div>
+        <p class="small">The reels are kept in this browser, each with its trimmed sound and a second either side of it, so a
+          rate or depth changed later is made from the sound, not the worn copy. A file keeps them anywhere.</p>
+        <button type="button" id="clear-store" hidden>Clear what this browser kept</button>
+      </div>
+      <div class="sources" id="sources" hidden>
+        <h3>Sources</h3>
+        <ul id="source-list" aria-label="Where the sounds of these reels came from"></ul>
+        <button type="button" id="copy-credits">Copy the credits</button>
+        <p id="credits-said" class="small" role="status"></p>
+        <textarea id="credits-text" readonly rows="4" aria-label="The credits, to copy" hidden></textarea>
+      </div>
+    </section>
+
+    <section class="edit" id="edit" hidden aria-label="The reel">
+      <div class="card">
+        <h2><span class="n">2</span>Shape it</h2>
+        <div class="namebox">
+          <input id="name" autocomplete="off" spellcheck="false" aria-describedby="name-hint">
+          <label for="name" id="name-hint">its name on the FM-1's screen: ten capitals or digits</label>
+        </div>
+        <div class="wave" id="wave">
+          <canvas id="canvas"></canvas>
+          <div class="outside" id="out-l"></div><div class="outside" id="out-r"></div>
+          <div id="cuts"></div>
+          <div class="trim" id="trim-l" role="slider" tabindex="0" aria-label="Start"></div>
+          <div class="trim" id="trim-r" role="slider" tabindex="0" aria-label="End"></div>
+          <span class="busy" id="busy" hidden>making…</span>
+        </div>
+        <div class="under small num"><span id="lengths"></span><span>Drag the ends to trim. Double-click to cut; drag a cut to move it; double-click it, or press Delete, to take it away.</span></div>
+        <div class="ctl">
+          <label>Gain <output id="gain-v"></output><input type="range" id="gain" min="-18" max="12" step="0.5" value="0"></label>
+          <label>Fade in <output id="fadein-v"></output><input type="range" id="fadein" min="0" max="300" step="1" value="3"></label>
+          <label>Fade out <output id="fadeout-v"></output><input type="range" id="fadeout" min="0" max="500" step="1" value="20"></label>
+          <span class="check"><input type="checkbox" id="normalise" checked><label for="normalise">Normalise (as loud as the films)</label></span>
+        </div>
+        <div class="row">
+          <button type="button" id="cut-silence">Cut by silence</button>
+          <button type="button" id="cut-add">Add a cut</button>
+          <button type="button" id="cut-clear">One slice</button>
+          <!-- later: "Cut by words" (a speech model, on first use only) goes here -->
+          <span class="small num" id="slice-count"></span>
+        </div>
+        <div id="pieces-box" hidden>
+          <h3 id="pieces-h">Keep which slices?</h3>
+          <p class="small" id="pieces-say"></p>
+          <div class="row">
+            <button type="button" id="keep-all">Keep all</button>
+            <button type="button" id="keep-none">Leave all out but the first</button>
+          </div>
+          <ol id="pieces" aria-labelledby="pieces-h"></ol>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span class="n">3</span>Choose its wear</h2>
+        <fieldset>
+          <legend>Rate</legend>
+          <div class="choices rate">
+            <label><input type="radio" name="rate" value="1"><b>As the films</b><span>14.7 kHz. Clear, the bright edge gone.</span></label>
+            <label><input type="radio" name="rate" value="2"><b>Half</b><span>7.4 kHz. A telephone. About three fifths of the room.</span></label>
+            <label><input type="radio" name="rate" value="3"><b>A third</b><span>4.9 kHz. Through a wall. About two fifths of the room.</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Depth</legend>
+          <div class="choices depth">
+            <label><input type="radio" name="depth" value="0"><b>8 bits</b><span>as the films</span></label>
+            <label><input type="radio" name="depth" value="2"><b>6 bits</b><span>a little grain</span></label>
+            <label><input type="radio" name="depth" value="3"><b>5 bits</b><span>grainy</span></label>
+            <label><input type="radio" name="depth" value="4"><b>4 bits</b><span>grit in the quiet</span></label>
+          </div>
+        </fieldset>
+        <p id="size" aria-live="polite"></p>
+      </div>
+
+      <div class="card">
+        <h2><span class="n">4</span>Hear it as the FM-1 will</h2>
+        <p class="hint">The same playback code the FM-1 runs, on the same bytes, before the FM-1's room and wow. A key a slice: hold it (or the computer's key under it) to play on through the reel; let go and it stops. On the FM-1's own keys the slices start at the lowest F; over MIDI, at note 36, a C.</p>
+        <p id="pv-status" role="status"></p>
+        <div class="keys" id="keys"></div>
+        <div class="row">
+          <span class="check"><input type="checkbox" id="oneshot"> <label for="oneshot">To the slice's end, whatever the key does</label></span>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+<script type="module" src="reels.js"></script>
+</body>
+</html>

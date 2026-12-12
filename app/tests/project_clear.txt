@@ -179,3 +179,5 @@ release HOME
 wait 200
 said CLEAR PROJECT 3? HOLD AGAIN
 expect steps 1
+# the flash as this test leaves it (run_tests.sh: the reel windows still erased after it)
+flash_dump out:project_clear_end.flash

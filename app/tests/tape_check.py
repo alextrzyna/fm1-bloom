@@ -16,6 +16,11 @@ def check(ok, what):
     global bad
     print(("ok   " if ok else "FAIL ") + what); bad += not ok
 
+if len(sys.argv) > 2 and sys.argv[2] == "places":   # tests/reels_places.txt: a step on an empty slot makes no sound
+    pe = max(abs(v) for v in load("places_empty.wav"))
+    check(pe < 1e-4, "a step on an empty slot is silent (peak %.6f, under -80 dB)" % pe)
+    sys.exit(1 if bad else 0)
+
 HALF = 44117.6                                   # half a bar at 120 a minute, in samples
 x = load("tape.wav"); pk = max(abs(v) for v in x)
 a = first(x, 0, len(x), pk * 0.05); b = first(x, a + int(HALF) - 400, len(x), pk * 0.05) if a >= 0 else -1

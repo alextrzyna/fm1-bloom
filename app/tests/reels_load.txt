@@ -1,0 +1,227 @@
+# The reel bank over USB, as a computer sends it (the platform's companion files: app.h APP_FILES). The "@" lines are
+# made into the frames and the answers they must get by tests/reels_check.py --frames (run_tests.sh); the banks are
+# reels_check.py's (film 0 itself in slot 0, film 1 slower and coarser in slot 1). Renders and flash dumps are checked
+# after by reels_check.py check.
+master 4096
+wait 2800
+listen
+expect project 1
+expect view 0
+# project 1 and the sound bank saved with something in them first: they must come through it all as they were
+tap SEQ
+wait 100
+tapkey w0
+wait 100
+expect steps 1
+tap SEQ
+wait 100
+turn K1 3
+wait 100
+tap SAVE
+wait 3600
+expect unsaved 0
+expect patch 1
+expect decay 92
+flash_dump out:before.flash
+# nothing loaded: the file is there, empty
+@ls 0
+expect reels 0
+expect loading 0
+# a bank sent while stopped
+@put reels2.bank
+wait 100
+said REELS LOADED 2
+expect reels 2
+expect loading 0
+@ls 68754
+# REEL 6 is slot 0, film 0 itself: a note on it sounds as the same note on REEL 0 (deck 0, MIDI channel 5; clean, no
+# room, no echo)
+midi B4 1E 7F
+midi B4 5B 00
+midi B4 5E 00
+midi C4 00
+wait 1500
+wav film0.wav
+midi 94 24 7F
+wait 1200
+midi 84 24 00
+wait 300
+wavstop
+wait 1500
+midi C4 06
+wait 1500
+wav reel6.wav
+midi 94 24 7F
+wait 1200
+midi 84 24 00
+wait 300
+wavstop
+# a power cycle: the bank is still there
+reboot
+wait 2800
+expect reels 2
+# a put while it plays: refused as busy, the bank kept
+tap PLAY
+wait 200
+expect playing 1
+@put reels2.bank busy
+expect reels 2
+expect loading 0
+tap PLAY
+wait 300
+expect playing 0
+# a put cut off after its third data frame (a cable pulled): the sound off and the keys left alone meanwhile, then
+# five seconds after the last frame no reels, and the keys sound again
+@put reels2.bank cut 3
+wait 100
+expect loading 1
+shot reels_loading.png
+tapkey w5
+wait 50
+expect voices 0
+expect reels 0
+wait 5200
+said REELS LOAD STOPPED
+expect loading 0
+expect reels 0
+wait 200
+shot reels_stopped.png
+@ls 0
+key w5 down 100
+wait 100
+expect voices >0
+key w5 up
+wait 1500
+# the platform still holds that write as one to resume (the same size and CRC-32): its begin answers where it
+# stopped, but the load lapsed, so the next frame is refused (the flash's 6) and the write dropped; sent again, it
+# starts anew
+@resume reels2.bank 3
+expect loading 0
+expect reels 0
+# a key held when a load begins: its note let go over USB as well; a MIDI note during the load does nothing, then
+# or after; a delete while the load is under way ends it: no reels, and the keys sound again
+key w5 down 100
+wait 100
+expect voices >0
+out
+@put reels2.bank cut 2
+expect_out USB 80 32 00
+midi 90 3C 7F
+wait 100
+expect voices 0
+expect loading 1
+key w5 up
+wait 100
+@delete
+wait 100
+said REELS CLEARED
+expect loading 0
+expect reels 0
+expect voices 0
+midi 80 3C 00
+wait 1500
+key w6 down 100
+wait 100
+expect voices >0
+key w6 up
+wait 1500
+# a key pressed just as a load begins: its note, on its way to the render, does not sound when the load ends (its
+# release would send no note-off). The 4 ms: the main loop's pass has queued the note, the render has not taken it yet
+# (without the drop this fails: voices 1)
+key w6 down 100
+wait 4
+@put reels2.bank
+wait 20
+expect reels 2
+expect voices 0
+key w6 up
+wait 1500
+# a bank that breaks a rule of the format (its CRC right), and bytes that are no bank at all: refused at the commit,
+# no reels (whatever was there before)
+@put reels2.bank
+wait 100
+expect reels 2
+@put broken.bank refused
+wait 100
+said REELS LOAD STOPPED
+expect reels 0
+expect loading 0
+@ls 0
+@put junk.bin refused
+wait 100
+expect reels 0
+expect loading 0
+# a bank all but filling the room: every window to its last run (W2's last sector, W0's); it holds after a power cycle
+@put full.bank
+wait 100
+said REELS LOADED 4
+reboot
+wait 2800
+expect reels 4
+@ls 155422
+# project 2's tape track plays REEL 6 from a step; the bank deleted under it, PLAY (once the first play's room has
+# died away): silence, its steps as they were
+@put reels2.bank
+wait 100
+expect reels 2
+press HOME
+tapkey w1
+release HOME
+wait 300
+expect project 2
+tap SEQ
+wait 100
+turn ALGO 5
+wait 100
+expect track 6
+tap EDIT
+wait 100
+expect model 5
+expect reel 0
+turn K1 6
+wait 100
+expect reel 6
+expect reelslices 15
+tap SEQ
+wait 100
+tapkey w0
+wait 100
+expect steps 1
+wav reel_step.wav
+tap PLAY
+wait 1950
+tap PLAY
+wait 1500
+wavstop
+@delete
+wait 100
+said REELS CLEARED
+expect reels 0
+@ls 0
+expect reel 6
+expect reelslices 0
+wait 8000
+wav deleted.wav
+tap PLAY
+wait 1950
+tap PLAY
+wait 1500
+wavstop
+expect steps 1
+expect voices 0
+# back to project 1: as it was
+wait 3600
+press HOME
+tapkey w0
+release HOME
+wait 300
+expect project 1
+turn ALGO -5
+wait 100
+expect track 1
+expect steps 1
+tap SEQ
+wait 100
+expect patch 1
+expect decay 92
+flash_dump out:after.flash

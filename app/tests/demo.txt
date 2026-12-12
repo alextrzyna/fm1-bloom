@@ -64,3 +64,5 @@ tap SEQ
 wait 100
 expect project 1
 expect notes 2
+# the flash as this test leaves it (run_tests.sh: the reel windows still erased after it)
+flash_dump out:demo_end.flash
