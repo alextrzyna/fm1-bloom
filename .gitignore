@@ -1,5 +1,6 @@
 app/build/
-app/web/
+app/web/*
+!app/web/reels/
 __pycache__/
 *.pyc
 .DS_Store

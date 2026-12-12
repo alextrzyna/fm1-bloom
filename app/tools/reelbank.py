@@ -10,6 +10,7 @@ written up in docs/REELS-FORMAT.md.
       [--expect OUT.mu]                  ... and the samples the bank's slot 0 decodes to, as mu-law bytes
       [--run-end]                        ... its last block moved to end (with its four bytes) at the first run's end
   reelbank.py break IN.bank OUT.bank RULE   a bank that breaks that rule and no other (for the checkers' tests)
+  reelbank.py fixtures DIR               what web/reels/bank.js is tested against (needs numpy): see fixtures()
   reelbank.py table                      seconds that fit, rate 1..3 by bits 8, 6, 5, 4, from the films' own sound"""
 import functools, os, re, struct, sys, zlib
 from dataclasses import dataclass, field
@@ -299,6 +300,60 @@ def _decimate(mu, k):                # the films' own decoded audio, k times slo
     lin = [tapepack.lin_of(tapepack.order(b)) for b in mu]
     return bytes(tapepack.byte_of(tapepack.ord_of(sum(lin[i:i + k]) // k)) for i in range(0, len(lin) - k + 1, k))
 
+def fixtures(d):
+    """what tests/bank_js_test.mjs compares the JavaScript with, written to the folder d: films.json (each film's mu-law
+    as hex and its slices); banks.json (banks of mixed rates and shifts, each with the reels it was built from and its
+    bank file, and a build that is too big with by how much); slices.json (the silence rule's cuts on two films' sound,
+    as 32-bit floats in x_N.f32); ulaw_in.f32 and ulaw_out.bin (10,000 random samples and their mu-law bytes)."""
+    import json
+    import numpy as np
+    os.makedirs(d, exist_ok=True)
+    rows = _rows()[0]
+    films = [film(n) for n in range(len(rows))]
+    save = lambda name, obj: json.dump(obj, open(os.path.join(d, name), "w"))
+    save("films.json", [{"name": f.name, "mulaw": f.mulaw.hex(), "slices": f.slices} for f in films])
+    def reel_json(r):
+        return r and {"name": r.name, "mulaw": r.mulaw.hex(), "rate": r.rate, "shift": r.shift, "slices": r.slices}
+    mixes = [
+        ([film_reel(0), None, film_reel(1, 2, 4), film_reel(2, 3, 2), None, film_reel(4), None, film_reel(5, 2, 1)], False),
+        ([film_reel(3, 1, 3), film_reel(5, 3, 0), Reel("A1 B2", films[0].mulaw[:1000], 2, 1, [0, 100, 999]),
+          Reel("", films[1].mulaw[:256], 1, 4, [0]), Reel("LAST ONE", films[2].mulaw[:257], 3, 2, [0, 256]),
+          film_reel(4, 2, 3)], False),
+        ([film_reel(0, 1, 2), film_reel(1, 1, 3), film_reel(2, 2, 0), film_reel(3, 3, 1)], True),
+        ([film_reel(5)], False)]
+    banks = []
+    for i, (reels, w3) in enumerate(mixes):
+        name = "mix%d.bank" % i
+        open(os.path.join(d, name), "wb").write(build(reels, w3))
+        banks.append({"file": name, "w3": w3, "reels": [reel_json(r) for r in reels]})
+    big = [Reel("BIG", (films[0].mulaw + films[1].mulaw + films[2].mulaw + films[3].mulaw)[:int(20 * RATE)], 1, 0, [0])]
+    try:
+        build(big)
+    except ValueError as e:
+        by = int(re.search(r"too big by (\d+)", str(e)).group(1))
+    save("banks.json", {"banks": banks, "toobig": {"reels": [reel_json(r) for r in big], "by": by}})
+    cases = []
+    for n, rate, most in ((0, RATE, 16), (0, RATE, 4), (3, RATE / 2, 16), (5, RATE / 3, 16)):
+        mu = films[n].mulaw
+        x = np.array([tapepack.lin_of(tapepack.order(b)) for b in mu], dtype=np.float32) / np.float32(32768)
+        name = "x_%d_%d.f32" % (n, len(cases))
+        x.tofile(os.path.join(d, name))
+        cases.append({"file": name, "rate": rate, "most": most, "cuts": _auto_slices(x.astype(np.float64), rate, most)})
+    rng = np.random.default_rng(1)
+    for most in (16, 5):             # bursts and pauses of every length: more cuts than a film has, and the closest joined
+        x = np.concatenate([np.concatenate([rng.uniform(-.8, .8, int(RATE * rng.uniform(.05, .4))) * (1 + i % 3) / 3,
+                                            rng.uniform(-.001, .001, int(RATE * rng.uniform(.06, .3)))]) for i in range(24)])
+        x = x.astype(np.float32)
+        x.tofile(os.path.join(d, "x_burst_%d.f32" % most))
+        cases.append({"file": "x_burst_%d.f32" % most, "rate": RATE, "most": most,
+                      "cuts": _auto_slices(x.astype(np.float64), RATE, most)})
+    save("slices.json", cases)
+    x = np.concatenate([rng.uniform(-1, 1, 9090), rng.uniform(-1, 1, 500) ** 5, rng.uniform(-1.3, 1.3, 400),
+                        [0.0, 1.0, -1.0, 1e-9, -1e-9, 0.5 / 32124, 1.5 / 32124, 32123.5 / 32124, 2.0, -2.0]]).astype(np.float32)
+    x.tofile(os.path.join(d, "ulaw_in.f32"))
+    open(os.path.join(d, "ulaw_out.bin"), "wb").write(_ulaw(x.astype(np.float64)).tobytes())
+    assert len(x) == 10000
+
 def table(w3=False):
     """seconds of the films' sound that fit, by rate (down) and bits (across), measured by build. The six films joined
     (and, where they run out, joined again) are cut into 8 equal reels; a rate's sound is the films' own, decimated
@@ -354,6 +409,8 @@ def main(a):
             if opt("--expect"): open(opt("--expect"), "wb").write(check(bank, w3)[0].mulaw)
     elif a[0] == "break":
         open(a[2], "wb").write(break_rule(open(a[1], "rb").read(), a[3], w3))
+    elif a[0] == "fixtures":
+        fixtures(a[1])
     elif a[0] == "table":
         table(w3)
     else:

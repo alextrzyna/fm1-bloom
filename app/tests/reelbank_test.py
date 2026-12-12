@@ -138,4 +138,34 @@ with tempfile.TemporaryDirectory() as d:
 # too much: 20 s of film at rate 1 and 8 bits does not fit
 big = Reel("BIG", (film0.mulaw + film(1).mulaw + film(2).mulaw + film(3).mulaw)[:int(20 * reelbank.RATE)], 1, 0, [0])
 must_raise(lambda: build([big]), "too big by")
+
+# the fixtures the JavaScript is tested against (they need numpy): the banks are the reference's own, and the cuts are
+# what the silence rule says of the sound they sit beside
+try:
+    import numpy as np
+except ImportError:
+    print("reelbank_test: fixtures skipped (no numpy)")
+else:
+    import json
+    with tempfile.TemporaryDirectory() as d:
+        reelbank.main(["fixtures", d])
+        from_hex = lambda r: r and Reel(r["name"], bytes.fromhex(r["mulaw"]), r["rate"], r["shift"], r["slices"])
+        js = json.load(open(os.path.join(d, "banks.json")))
+        assert len(js["banks"]) >= 3 and len({(r["rate"], r["shift"]) for b in js["banks"] for r in b["reels"] if r}) >= 6
+        for b in js["banks"]:
+            rs = [from_hex(r) for r in b["reels"]]
+            assert open(os.path.join(d, b["file"]), "rb").read() == build(rs, b["w3"]), b["file"]
+            check(open(os.path.join(d, b["file"]), "rb").read(), b["w3"])
+        must_raise(lambda: build([from_hex(r) for r in js["toobig"]["reels"]]), "too big by %d bytes" % js["toobig"]["by"])
+        films = json.load(open(os.path.join(d, "films.json")))
+        assert [bytes.fromhex(f["mulaw"]) for f in films] == [film(n).mulaw for n in range(len(films))]
+        cuts = json.load(open(os.path.join(d, "slices.json")))
+        assert len(cuts) >= 6 and any(len(c["cuts"]) == c["most"] for c in cuts) and any(len(c["cuts"]) > 2 for c in cuts)
+        for c in cuts:
+            x = np.fromfile(os.path.join(d, c["file"]), dtype=np.float32).astype(np.float64)
+            assert reelbank._auto_slices(x, c["rate"], c["most"]) == c["cuts"], c["file"]
+        x = np.fromfile(os.path.join(d, "ulaw_in.f32"), dtype=np.float32).astype(np.float64)
+        out = open(os.path.join(d, "ulaw_out.bin"), "rb").read()
+        assert len(x) == len(out) == 10000 and out == bytes(reelbank._ulaw(x))
+        assert abs(x).max() > 1 and len(set(out)) > 100          # (past full scale, and most of the 255 codes)
 print("reelbank_test: ok")
