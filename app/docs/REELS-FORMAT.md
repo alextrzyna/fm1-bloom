@@ -68,7 +68,9 @@ An empty slot is read no further than its rate byte (the writer leaves it all ze
 ## Block table
 
 One u32 per block of 256 samples (`ceil(samples / 256)`): the block's logical offset. Tables and blocks may sit
-anywhere after the header, in any order. A table lies inside one run.
+anywhere after the header, in any order. A table lies inside one run. Tables and blocks do not overlap or repeat:
+no two entries point at one block and no two slots share a table, so the sum of their sizes (each table's bytes, each
+block's bytes and its four) is at most `length - 720`.
 
 ## Block
 
@@ -99,12 +101,21 @@ bank with a slot (one whose rate is not 0) that has any of: a rate over 3; a nam
 digit 0-9 or a space (an empty slot's name is not read); slices 0 or over 16; starts not rising, the first not 0, or
 one at or past the samples; a table or a block whose first byte is outside `[720, length)`; any byte of a table, or of
 a block together with the four bytes after it, at or past `length`; a table, or a block with its four bytes, across
-a run's end; a block whose shift is over 4; or a block that decodes to a step outside `0..(255 >> shift)`.
+a run's end; a block whose shift is over 4; a block that decodes to a step outside `0..(255 >> shift)`; or tables
+and blocks whose sizes add up to more than `length - 720` (they overlap or repeat). That last rule bounds a checker's
+work by the bank's size: without it a 45 KB bank of eight slots on one table, every entry the same block, asks for
+86,544 blocks to be decoded, and the device checks at every start under an 8 s watchdog. The cheap rules come first:
+the header, the CRC, then every slot and its table (and the tables' sizes) before any block is decoded.
 `reelbank.check` raises `ValueError` naming the rule; the device
 checks the same before it uses a bank, whoever wrote it. `reelbank.py break IN.bank OUT.bank RULE` makes a bank
 that breaks one rule and has a right CRC (RULE: magic, version, crc, length, rate, slices0, slices17, starts,
-table, block, straddle, shift, slots, name, start0, tablerun, low, step; `crc` has a wrong CRC and nothing else wrong, `length` is padded to a length one
-over the room), for the checkers' tests.
+table, block, straddle, shift, slots, name, start0, tablerun, low, step, alias; `crc` has a wrong CRC and nothing else wrong, `length` is padded to a length one
+over the room, `alias` copies the first reel's slot into an empty one), for the checkers' tests. `reelbank.py crafted
+KIND OUT.bank` makes the banks the checkers' work is counted on (hostile, alike, crowded: see `crafted`).
+
+A bank that passes every rule but holds no reel (every slot empty) is taken by `reelbank.check` and the page's
+checker as eight empty slots; the device counts it as no bank (`tape_bank_set` answers 0 reels, and a load that
+ends with one is refused). The page never sends one.
 
 ## Flash
 

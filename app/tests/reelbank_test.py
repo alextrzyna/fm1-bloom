@@ -79,12 +79,12 @@ for w3 in (False, True):
 # a bank breaks one rule at a time (and has a right CRC but for "crc")
 bank = build(reels)
 ALL = ["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts", "table", "block", "straddle", "shift",
-       "slots", "name", "start0", "tablerun", "low", "step"]
+       "slots", "name", "start0", "tablerun", "low", "step", "alias"]
 assert sorted(reelbank.RULES) == sorted(ALL)
 WORD = {"magic": "magic", "version": "version", "crc": "crc", "length": "length", "rate": "rate", "slices0": "slices",
         "slices17": "slices", "starts": "starts", "table": "table outside", "block": "outside [", "straddle": "straddle",
         "shift": "shift", "slots": "slots", "name": "name", "start0": "starts", "tablerun": "table across",
-        "low": "outside [", "step": "step"}
+        "low": "outside [", "step": "step", "alias": "overlap"}
 
 def sealed(b):                       # a bank with its length and CRC made right for the bytes it has
     b = bytearray(b)
@@ -134,6 +134,35 @@ with tempfile.TemporaryDirectory() as d:
         reelbank.main(["film", "0", out, "--rate", "2", "--shift", "4", "--expect", mu4])
     got = check(open(out, "rb").read())[0]
     assert (got.rate, got.shift) == (2, 4) and open(mu4, "rb").read() == got.mulaw == coarse(reelbank.film_reel(0, 2, 4))
+
+# the check's work is bounded by the bank's size: a crafted bank refused before a block is decoded, the most a bank the
+# rules take can ask of it, and an honest bank with as many blocks as fit (counted in blocks decoded, not in time)
+decoded = [0]
+plain_decode = tapepack.decode_block
+def counted(buf, at):
+    decoded[0] += 1
+    return plain_decode(buf, at)
+def work(bank):
+    decoded[0] = 0
+    tapepack.decode_block = counted
+    try:
+        return check(bank), decoded[0]
+    finally:
+        tapepack.decode_block = plain_decode
+hostile = reelbank.crafted("hostile")
+assert len(hostile) == 45053
+try:
+    work(hostile)
+except ValueError as e:
+    assert "overlap" in str(e), str(e)
+    assert decoded[0] == 0, decoded[0]
+else:
+    raise AssertionError("the hostile bank was taken")
+crowd, n_crowd = work(reelbank.crafted("crowded"))
+assert all(r and (r.rate, r.shift) == (3, 4) for r in crowd) and n_crowd > 1200, n_crowd
+alike, n_alike = work(reelbank.crafted("alike"))
+assert alike[0].name == "ALIKE" and n_alike <= 4 * n_crowd, (n_alike, n_crowd)
+assert n_alike == (BANK_ROOM() - reelbank.FIRST) // 41                       # (a block of 33 bytes, its four, its entry)
 
 # too much: 20 s of film at rate 1 and 8 bits does not fit
 big = Reel("BIG", (film0.mulaw + film(1).mulaw + film(2).mulaw + film(3).mulaw)[:int(20 * reelbank.RATE)], 1, 0, [0])

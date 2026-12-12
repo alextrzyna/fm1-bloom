@@ -24,6 +24,7 @@ python3 tools/reelbank.py film 0 $B/bank_f0s4.bank --shift 4 --expect $B/bank_f0
 python3 tools/reelbank.py film 0 $B/bank_f0r3end.bank --rate 3 --run-end >/dev/null
 RULES=$(python3 -c "import sys; sys.path.insert(0, 'tools'); import reelbank; print(' '.join(reelbank.RULES))")
 for r in $RULES; do python3 tools/reelbank.py break $B/bank_f0.bank $B/bank_break_$r.bank $r; done
+for k in hostile alike crowded; do python3 tools/reelbank.py crafted $k $B/bank_$k.bank; done
 # the page's packer (web/reels/bank.js): the reference's bytes from the JavaScript, and its checker against the broken banks
 if command -v node >/dev/null 2>&1 && node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' && [ -n "$PYN" ]; then
     $PYN tools/reelbank.py fixtures $B/js

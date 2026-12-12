@@ -288,8 +288,12 @@ export function buildBank(reels, w3 = false) {
 
 // ---- checking ----------------------------------------------------------------------------------------------------
 
-// the slots of a bank (a reel, or null for an empty one); throws an Error naming the rule that fails (as reelbank.check)
-export function checkBank(bank, w3 = false) {
+// the slots of a bank (a reel, or null for an empty one); throws an Error naming the rule that fails (as reelbank.check).
+// Tables and blocks do not overlap or repeat, so their bytes add up to no more than the bank's after its header: that
+// bounds the work (a bank sharing one block among a table's entries, or a table among slots, would be decoded over and
+// over). The cheap rules first: the header, the CRC, every slot and its table, before any block is decoded. seen, if
+// given, counts the blocks decoded in seen.blocks (for a test).
+export function checkBank(bank, w3 = false, seen = null) {
   const rs = runs(w3), room = bankRoom(w3);
   const runOf = (x) => rs.findIndex((r) => r.at <= x && x < r.at + r.n);
   const fail = (m) => { throw new Error(m); };
@@ -300,10 +304,15 @@ export function checkBank(bank, w3 = false) {
   const length = dv.getUint32(8, true), crc = dv.getUint32(12, true);
   if (!(FIRST <= length && length <= room)) fail("length " + length + " (room " + room + ")");
   if (bank.length < length || crc32(bank, 16, length) !== crc) fail("crc");
-  const body = bank.subarray(0, length), bv = new DataView(body.buffer, body.byteOffset, length), out = [];
+  const body = bank.subarray(0, length), bv = new DataView(body.buffer, body.byteOffset, length), taken = [];
+  let spent = 0;
+  const spend = (n, where) => {
+    spent += n;
+    if (spent > length - FIRST) fail(where + ": tables and blocks overlap (" + spent + " bytes of them, " + (length - FIRST) + " after the header)");
+  };
   for (let i = 0; i < SLOTS; i++) {
     const at = HEAD + i * SLOT, rate = bank[at + 10], ns = bank[at + 11];
-    if (rate === 0) { out.push(null); continue; }
+    if (rate === 0) { taken.push(null); continue; }
     const n = bv.getUint32(at + 12, true), table = bv.getUint32(at + 16, true);
     const st = Array.from({ length: 16 }, (_, j) => bv.getUint32(at + 20 + 4 * j, true));
     const tag = "slot " + i;
@@ -321,6 +330,13 @@ export function checkBank(bank, w3 = false) {
     if (!(FIRST <= table && table < length)) fail(tag + ": table outside [" + FIRST + ", length)");
     if (table + 4 * nb > length) fail(tag + ": table past the length");
     if (runOf(table) !== runOf(table + 4 * nb - 1)) fail(tag + ": table across a run's end");
+    spend(4 * nb, tag);
+    taken.push({ at, rate, n, table, nb, st, tag });
+  }
+  const out = [];
+  for (const t of taken) {
+    if (!t) { out.push(null); continue; }
+    const { at, rate, n, table, nb, st, tag } = t;
     const mu = new Uint8Array(nb * BLOCK);
     let shift = null;
     for (let j = 0; j < nb; j++) {
@@ -328,10 +344,12 @@ export function checkBank(bank, w3 = false) {
       if (!(FIRST <= a && a < length)) fail(where + ": outside [" + FIRST + ", length)");
       if ((body[a] >> 5) > 4) fail(where + ": shift " + (body[a] >> 5));
       let x;
+      if (seen) seen.blocks++;
       try { x = unpackBlock(body, a); }
       catch (e) { fail(String(e.message).includes("step") ? where + ": " + e.message : where + ": past the length"); }
       if (x.end + 4 > length) fail(where + ": past the length");
       if (runOf(a) !== runOf(x.end + 3)) fail(where + ": straddles the end of a run");
+      spend(x.end - a + 4, where);
       mu.set(x.mulaw, j * BLOCK);
       if (shift === null) shift = body[a] >> 5;
     }

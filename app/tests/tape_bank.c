@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+static unsigned long checked;      /* blocks the check has decoded (dsp/tape.c's hook) */
+#define TAPE_CHECKED() (checked++)
 #include "../dsp/tape.c"
 
 static int fails;
@@ -250,6 +252,29 @@ int main(int argc, char **argv)
         x += out1[i] != 0.0f;
     ok(n6 + 2048u > 3u * f0->len && x > n6, "rate 3, reversed from a block at a run's end: played through, no read past the run");
     strict = 0;
+
+    /* the check's work is bounded by the bank's size (reelbank.py crafted), counted in blocks decoded: a crafted bank
+     * refused before one is decoded, an honest bank with as many blocks as fit, the most a bank the rules take asks */
+    {
+        unsigned long crowd, alike;
+        load(dir, "bank_crowded.bank");
+        checked = 0;
+        r = tape_bank_set(serve, REEL_ROOM);
+        crowd = checked;
+        snprintf(what, sizeof what, "the crowded bank (a third rate, 4 bits, full): 8 reels taken, %lu blocks decoded", crowd);
+        ok(r == 8 && crowd > 1200u, what);
+        load(dir, "bank_hostile.bank");
+        checked = 0;
+        r = tape_bank_set(serve, REEL_ROOM);
+        snprintf(what, sizeof what, "the hostile bank (eight slots on one table): refused, %lu blocks decoded", checked);
+        ok(r == 0 && checked == 0u && !strcmp(tape_reel_name(6), "EMPTY"), what);
+        load(dir, "bank_alike.bank");
+        checked = 0;
+        r = tape_bank_set(serve, REEL_ROOM);
+        alike = checked;
+        snprintf(what, sizeof what, "the most work a bank the rules take can ask: %lu blocks, against the crowded bank's %lu", alike, crowd);
+        ok(r == 1 && alike == (REEL_ROOM - 720u) / 41u && alike <= 4u * crowd, what);
+    }
 
     /* each kind of no bank */
     for (i = 2; i < (uint32_t)argc; i++) {

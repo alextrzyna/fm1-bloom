@@ -10,6 +10,7 @@ written up in docs/REELS-FORMAT.md.
       [--expect OUT.mu]                  ... and the samples the bank's slot 0 decodes to, as mu-law bytes
       [--run-end]                        ... its last block moved to end (with its four bytes) at the first run's end
   reelbank.py break IN.bank OUT.bank RULE   a bank that breaks that rule and no other (for the checkers' tests)
+  reelbank.py crafted KIND OUT.bank      a bank for the checkers' work: hostile, alike or crowded (see crafted())
   reelbank.py fixtures DIR               what web/reels/bank.js is tested against (needs numpy): see fixtures()
   reelbank.py table                      seconds that fit, rate 1..3 by bits 8, 6, 5, 4, from the films' own sound"""
 import functools, os, re, struct, sys, zlib
@@ -24,7 +25,7 @@ FIRST = HEAD + SLOTS * SLOT          # 720: the first byte after the header
 MAGIC, VERSION = b"BLRB", 1
 HOLE = (0xF00, 0xF08)                # bytes of every sector of W2 and W0 that are not ours
 RULES = ["magic", "version", "crc", "length", "rate", "slices0", "slices17", "starts", "table", "block", "straddle", "shift",
-         "slots", "name", "start0", "tablerun", "low", "step"]
+         "slots", "name", "start0", "tablerun", "low", "step", "alias"]
 
 @dataclass
 class Reel:
@@ -129,7 +130,10 @@ def _seal(bank):                     # the length field and the CRC, set from th
     return bytes(bank)
 
 def check(bank, w3=False):
-    """the slots (a Reel, or None for an empty one), or ValueError naming the rule that fails"""
+    """the slots (a Reel, or None for an empty one), or ValueError naming the rule that fails. Tables and blocks do not
+    overlap or repeat, so their bytes add up to no more than the bank's after its header: that bounds the work (a bank
+    sharing one block among a table's entries, or a table among slots, would be decoded over and over). The cheap rules
+    first: the header, the CRC, every slot and its table, before any block is decoded."""
     runs, room = RUNS(w3), BANK_ROOM(w3)
     def run_of(x):
         return next(i for i, (a, n, _) in enumerate(runs) if a <= x < a + n)
@@ -139,12 +143,16 @@ def check(bank, w3=False):
     length, crc = struct.unpack("<II", bank[8:16])
     if not FIRST <= length <= room: raise ValueError("length %d (room %d)" % (length, room))
     if len(bank) < length or zlib.crc32(bytes(bank[16:length])) != crc: raise ValueError("crc")
-    body, out = bytes(bank[:length]), []
+    body, taken, spent = bytes(bank[:length]), [None] * SLOTS, 0
+    def spend(n, where):
+        nonlocal spent
+        spent += n
+        if spent > length - FIRST:
+            raise ValueError("%s: tables and blocks overlap (%d bytes of them, %d after the header)" % (where, spent, length - FIRST))
     for i in range(SLOTS):
         s = bank[HEAD + i * SLOT:HEAD + (i + 1) * SLOT]
         rate, ns = s[10], s[11]
-        if rate == 0:
-            out.append(None); continue
+        if rate == 0: continue
         n, table, *st = struct.unpack("<II16I", s[12:84])
         if rate > 3: raise ValueError("slot %d: rate %d" % (i, rate))
         if any(c not in b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 " for c in s[0:10]): raise ValueError("slot %d: name" % i)
@@ -156,6 +164,13 @@ def check(bank, w3=False):
         if not FIRST <= table < length: raise ValueError("slot %d: table outside [%d, length)" % (i, FIRST))
         if table + 4 * nb > length: raise ValueError("slot %d: table past the length" % i)
         if run_of(table) != run_of(table + 4 * nb - 1): raise ValueError("slot %d: table across a run's end" % i)
+        spend(4 * nb, "slot %d" % i)
+        taken[i] = (s, rate, n, table, nb, st)
+    out = []
+    for i, t in enumerate(taken):
+        if t is None:
+            out.append(None); continue
+        s, rate, n, table, nb, st = t
         mu, shift = bytearray(), None
         for j in range(nb):
             at = struct.unpack("<I", body[table + 4 * j:table + 4 * j + 4])[0]
@@ -168,6 +183,7 @@ def check(bank, w3=False):
                 raise ValueError("slot %d block %d: past the length" % (i, j))
             if end + 4 > length: raise ValueError("slot %d block %d: past the length" % (i, j))
             if run_of(at) != run_of(end + 3): raise ValueError("slot %d block %d: straddles the end of a run" % (i, j))
+            spend(end - at + 4, "slot %d block %d" % (i, j))
             mu += x; shift = body[at] >> 5 if shift is None else shift
         out.append(Reel(s[0:10].decode().rstrip(), bytes(mu[:n]), rate, shift, st))
     return out
@@ -287,6 +303,9 @@ def _break(bank, rule, w3=False):
         b += bytes(at + len(blk) + 4 - len(b))
         b[at:at + len(blk)] = blk
         b[table:table + 4] = struct.pack("<I", at)
+    elif rule == "alias":            # an empty slot made a copy of the first: two reels on one table and its blocks
+        j = next(i for i in range(SLOTS) if not b[slot(i) + 10])
+        b[slot(j):slot(j) + SLOT] = b[slot(i0):slot(i0) + SLOT]
     elif rule != "crc": raise ValueError("no rule %r" % rule)
     b[8:12] = struct.pack("<I", len(b))
     b[12:16] = struct.pack("<I", zlib.crc32(bytes(b[16:])) ^ (1 if rule == "crc" else 0))
@@ -295,6 +314,51 @@ def _break(bank, rule, w3=False):
 def break_rule(bank, rule, w3=False):
     """the bank with exactly one rule of the format broken (the CRC right unless the rule is "crc")"""
     return _break(bank, rule, w3)
+
+def crafted(kind, w3=False):
+    """banks for the check's work, counted in blocks decoded:
+      hostile  45,053 bytes that every rule but the sizes' takes: eight slots on one table of 10,818 entries, all
+               pointing at one block of escape codes (86,544 blocks to decode without that rule; refused before any)
+      alike    the most blocks a bank the rules take can make a checker decode: one reel whose table points every
+               entry at one block of 33 bytes, the bank as long as the sizes' rule then asks (3,773 blocks)
+      crowded  an honest bank with as many blocks as fit: the films' sound at a third of their rate and 4 bits, in 8
+               reels as long as they can be (the check's most work from a bank that is what it says)"""
+    def sealed(b, nslots, name, n, table):
+        for i in range(nslots):
+            b[HEAD + i * SLOT:HEAD + (i + 1) * SLOT] = (name.ljust(10).encode() + bytes([1, 1]) +
+                struct.pack("<II16I", n, table, *([0] * 16)) + bytes(4))
+        b[0:8] = MAGIC + bytes([VERSION, SLOTS, 0, 0])
+        return _seal(b)
+    if kind == "hostile":
+        bits = ("1" * 24 + "0" * 9) * tapepack.BLOCK                # every sample the escape, z 0: predictor 3's guess
+        blk = bytes([3 << 3]) + bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+        nent = (RUNS(w3)[0][1] - FIRST - len(blk) - 4) // 4
+        b = bytearray(FIRST) + struct.pack("<I", FIRST + 4 * nent) * nent + blk + bytes(4)
+        return sealed(b, SLOTS, "HOSTILE", tapepack.BLOCK * nent, FIRST)
+    if kind == "alike":
+        blk = tapepack.pack_block([128] * tapepack.BLOCK, 0)        # 256 codes of one bit: the shortest block
+        nent = (BANK_ROOM(w3) - FIRST) // (4 + len(blk) + 4)
+        b = bytearray(FIRST) + struct.pack("<I", FIRST + 4 * nent) * nent + blk + bytes(4)
+        b += bytes(FIRST + nent * (4 + len(blk) + 4) - len(b))
+        return sealed(b, 1, "ALIKE", tapepack.BLOCK * nent, FIRST)
+    if kind == "crowded":
+        rows = _rows()[0]
+        mu = _films_mulaw()
+        stream = _decimate(b"".join(mu[a:a + n] for _, a, n, _, _ in rows), 3) * 4
+        def reels(k):                # k blocks a reel, each block where it lies in the stream (so packed once)
+            return [Reel("CROWD%d" % i, stream[i * 256 * k:(i + 1) * 256 * k], 3, 4) for i in range(SLOTS)]
+        def fits(k):
+            try: build(reels(k), w3); return True
+            except ValueError as e:
+                if "too big" in str(e): return False
+                raise
+        lo, hi = 1, 2
+        while fits(hi): lo, hi = hi, 2 * hi
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+        return build(reels(lo), w3)
+    raise ValueError("no kind %r" % kind)
 
 def _decimate(mu, k):                # the films' own decoded audio, k times slower: the mean of k samples
     lin = [tapepack.lin_of(tapepack.order(b)) for b in mu]
@@ -409,6 +473,8 @@ def main(a):
             if opt("--expect"): open(opt("--expect"), "wb").write(check(bank, w3)[0].mulaw)
     elif a[0] == "break":
         open(a[2], "wb").write(break_rule(open(a[1], "rb").read(), a[3], w3))
+    elif a[0] == "crafted":
+        open(a[2], "wb").write(crafted(a[1], w3))
     elif a[0] == "fixtures":
         fixtures(a[1])
     elif a[0] == "table":

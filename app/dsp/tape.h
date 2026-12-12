@@ -19,8 +19,9 @@ enum { TP_REEL, TP_SLICE, TP_SPEED, TP_REVERSE, TP_TONE, TP_LEVEL, TP_PAN, TP_RO
 typedef const uint8_t *(*tape_at_fn)(uint32_t logical, uint32_t n);
 
 void tape_init(void);
-/* takes the bank read through at, if every rule of the format holds (its CRC too: every block is decoded once): the
- * reels it holds, 0 for no bank (at 0: the bank dropped). Stops every voice first. From the main loop, with
+/* takes the bank read through at, if every rule of the format holds (its CRC too: every block is decoded once, and the
+ * work is bounded by the bank's size): the reels it holds, 0 for no bank (at 0: the bank dropped; a bank whose slots
+ * are all empty is no bank here too, though reelbank.check and the page take it). Stops every voice first. From the main loop, with
  * tape_render not running meanwhile (the caller mutes). room: the bank's room in bytes (reelmap.h REEL_ROOM) */
 int tape_bank_set(tape_at_fn at, uint32_t room);
 uint32_t tape_reels(void);                           /* 14: the films and the slots */

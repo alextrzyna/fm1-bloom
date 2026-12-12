@@ -59,12 +59,24 @@ console.log("(the four banks took %d ms)", Math.round(performance.now() - t0));
 // the checker takes film 0's bank and refuses every broken one, for the rule the reference names
 const WORD = { magic: "magic", version: "version", crc: "crc", length: "length", rate: "rate", slices0: "slices", slices17: "slices",
   starts: "starts", table: "table outside", block: "outside [", straddle: "straddle", shift: "shift", slots: "slots", name: "name",
-  start0: "starts", tablerun: "table across", low: "outside [", step: "step" };
+  start0: "starts", tablerun: "table across", low: "outside [", step: "step", alias: "overlap" };
 ok(checkBank(bytes(`${banks}/bank_f0.bank`))[0].name.length > 0, "bank_f0.bank is a bank");
 for (const [rule, word] of Object.entries(WORD)) {
   let msg = null;
   try { checkBank(bytes(`${banks}/bank_break_${rule}.bank`)); } catch (e) { msg = e.message; }
   ok(msg !== null && msg.includes(word), `break ${rule}: refused (${msg})`);
+}
+
+// the check's work is bounded by the bank's size (reelbank.py crafted): counted in blocks decoded, not in time
+{
+  const work = (file) => { const seen = { blocks: 0 }; let slots = null, msg = null;
+    try { slots = checkBank(bytes(`${banks}/${file}`), false, seen); } catch (e) { msg = e.message; }
+    return { slots, msg, blocks: seen.blocks }; };
+  const h = work("bank_hostile.bank"), c = work("bank_crowded.bank"), a = work("bank_alike.bank");
+  ok(h.msg !== null && h.msg.includes("overlap") && h.blocks === 0, `the hostile bank: refused before a block is decoded (${h.msg}; ${h.blocks} blocks)`);
+  ok(c.slots && c.slots.every((r) => r && r.rate === 3 && r.shift === 4) && c.blocks > 1200, `the crowded bank (a third rate, 4 bits, full): taken, ${c.blocks} blocks`);
+  ok(a.slots && a.slots[0].name === "ALIKE" && a.blocks === Math.floor((bankRoom() - 720) / 41) && a.blocks <= 4 * c.blocks,
+     `the most work a bank the rules take can ask: ${a.blocks} blocks, against the crowded bank's ${c.blocks}`);
 }
 
 // the silence rule on two films, a burst of speech, and the closest cuts joined

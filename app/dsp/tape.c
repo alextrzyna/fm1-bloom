@@ -14,7 +14,8 @@ typedef char tape_six_films[NREEL == TAPE_FILMS ? 1 : -1];
 
 /* The bank's reels (docs/REELS-FORMAT.md): its slots as tape_bank_set found them, read in place through bank_at.
  * A slot's samples are its own, at its own rate (the films' divided by 1, 2 or 3), in blocks a table points to. */
-#define BANK_FIRST 720u            /* the first byte after the header */
+#define BANK_FIRST REEL_HEAD       /* 720: the first byte after the header, its 16 bytes and 8 slots of 88 */
+typedef char tape_head_720[16u + TAPE_SLOTS * 88u == BANK_FIRST && BANK_FIRST == 720u ? 1 : -1];
 typedef struct {
     char name[11];
     uint8_t rate, nslice;          /* rate 0: an empty slot */
@@ -151,11 +152,15 @@ __attribute__((noinline)) static void tape_unpack(uint32_t reel, uint32_t blk, u
 
 /* The check's reading of a block, slow and careful: a bit at a time, never past the n bytes there are. The bytes the
  * block's codes take, or -1: its shift over 4, a step outside 0..(255 >> shift), or the codes running past n. */
+#ifndef TAPE_CHECKED
+#define TAPE_CHECKED()             /* (a test counts the blocks the check decodes) */
+#endif
 static int32_t tape_block_size(const uint8_t *p, uint32_t n)
 {
     const uint32_t s = (uint32_t)p[0] >> 5, pr = ((uint32_t)p[0] >> 3) & 3u, k = p[0] & 7u, nb = 8u * n;
     uint32_t bp = 8, i, j;
     int32_t x1 = 0, x2 = 0;
+    TAPE_CHECKED();
     if (s > 4u)
         return -1;
     for (i = 0; i < TB; i++) {
@@ -237,11 +242,11 @@ static uint32_t crc_add(uint32_t c, const uint8_t *p, uint32_t n)   /* zlib's CR
     return ~c;
 }
 
-/* a slot of the header (its rate not 0) by the format's rules, into o: 1 if it holds */
-static int tape_slot_take(tape_at_fn at, const uint8_t *h, uint32_t length, slot_t *o)
+/* A slot of the header (its rate not 0) by the format's rules, into o, all but its blocks: 1 if it holds. Its table's
+ * bytes are added to *spent, and no more than the bank's own bytes after the header may be spent (see tape_bank_set) */
+static int tape_slot_take(tape_at_fn at, const uint8_t *h, uint32_t length, uint32_t *spent, slot_t *o)
 {
     const uint32_t rate = h[10], ns = h[11], n = le32(h + 12), table = le32(h + 16), nb = (n >> 8) + ((n & 255u) != 0u);
-    const uint8_t *t;
     uint32_t i, fl, left;
     if (rate > 3u || ns < 1u || ns > 16u || n < 1u)
         return 0;
@@ -257,19 +262,10 @@ static int tape_slot_take(tape_at_fn at, const uint8_t *h, uint32_t length, slot
         return 0;
     /* the table: inside [720, length), in one run */
     if (table < BANK_FIRST || table >= length || (uint64_t)table + 4u * (uint64_t)nb > length || reel_flash(table, &fl, &left)
-        || left < 4u * nb || !(t = at(table, 4u * nb)))
+        || left < 4u * nb || !at(table, 4u * nb))
         return 0;
-    for (i = 0; i < nb; i++) {                            /* each block, with its four bytes, inside the length and its run */
-        const uint32_t b = le32(t + 4u * i);
-        const uint8_t *p;
-        uint32_t room;
-        int32_t used;
-        if (b < BANK_FIRST || b >= length || reel_flash(b, &fl, &left))
-            return 0;
-        room = left < length - b ? left : length - b;
-        if (!(p = at(b, room)) || (used = tape_block_size(p, room)) < 0 || (uint32_t)used + 4u > room)
-            return 0;
-    }
+    if ((*spent += 4u * nb) > length - BANK_FIRST)
+        return 0;
     for (i = 0; i < 10u; i++)
         o->name[i] = (char)h[i];
     for (i = 10; i > 0u && o->name[i - 1u] == ' '; i--)
@@ -282,11 +278,41 @@ static int tape_slot_take(tape_at_fn at, const uint8_t *h, uint32_t length, slot
     return 1;
 }
 
+/* a taken slot's blocks, each decoded once: inside the length and its run with its four bytes, its codes sound. Each
+ * one's bytes and its four are added to *spent: 1 if all hold and the bank's bytes are not overspent */
+static int tape_slot_blocks(tape_at_fn at, const slot_t *o, uint32_t length, uint32_t *spent)
+{
+    const uint32_t nb = (o->len >> 8) + ((o->len & 255u) != 0u);
+    const uint8_t *t = at(o->table, 4u * nb);
+    uint32_t i, fl, left;
+    if (!t)
+        return 0;
+    for (i = 0; i < nb; i++) {
+        const uint32_t b = le32(t + 4u * i);
+        const uint8_t *p;
+        uint32_t room;
+        int32_t used;
+        if (b < BANK_FIRST || b >= length || reel_flash(b, &fl, &left))
+            return 0;
+        room = left < length - b ? left : length - b;
+        if (!(p = at(b, room)) || (used = tape_block_size(p, room)) < 0 || (uint32_t)used + 4u > room)
+            return 0;
+        if ((*spent += (uint32_t)used + 4u) > length - BANK_FIRST)
+            return 0;
+    }
+    return 1;
+}
+
+/* What the check costs is bounded by the bank's size: tables and blocks may not overlap or repeat, so their bytes (a
+ * table's, a block's and its four) add up to no more than the bank's after its header. A bank that shares one block
+ * among a table's entries, or one table among slots, would otherwise be decoded over and over (a 45 KB bank could ask
+ * for 86,544 blocks, which on the device could outlast the 8 s watchdog, and at every start). The cheap checks come first: the
+ * header, the CRC, every slot and its table and the tables' bytes, before any block is decoded. */
 int tape_bank_set(tape_at_fn at, uint32_t room)
 {
     const uint8_t *h, *p;
-    uint32_t i, x, n, length, crc = 0, fl, left;
-    int reels = 0;
+    uint32_t i, x, n, length, crc = 0, fl, left, spent = 0;
+    int reels = 0, good = 1;
     for (i = 0; i < NTV; i++)
         tv[i].on = 0;
     bank_at = 0;
@@ -310,15 +336,18 @@ int tape_bank_set(tape_at_fn at, uint32_t room)
     }
     if (crc != le32(h + 12))
         return 0;
-    for (i = 0; i < TAPE_SLOTS; i++) {                    /* an empty slot is read no further than its rate */
-        if (!h[16u + 88u * i + 10u])
-            continue;
-        if (!tape_slot_take(at, h + 16u + 88u * i, length, &slot[i])) {
-            for (i = 0; i < TAPE_SLOTS; i++)
-                slot[i].rate = 0;
-            return 0;
+    for (i = 0; i < TAPE_SLOTS && good; i++)              /* an empty slot is read no further than its rate */
+        if (h[16u + 88u * i + 10u])
+            good = tape_slot_take(at, h + 16u + 88u * i, length, &spent, &slot[i]);
+    for (i = 0; i < TAPE_SLOTS && good; i++)
+        if (slot[i].rate) {
+            good = tape_slot_blocks(at, &slot[i], length, &spent);
+            reels++;
         }
-        reels++;
+    if (!good) {
+        for (i = 0; i < TAPE_SLOTS; i++)
+            slot[i].rate = 0;
+        return 0;
     }
     bank_at = at;
     bank_len = length;
