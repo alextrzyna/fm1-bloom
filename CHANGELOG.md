@@ -1,6 +1,8 @@
 # Changelog
 
-## Next (not released)
+## 0.7
+
+[The video](https://youtu.be/_W_J7LvF2oY): a sound from the Internet Archive, cut, loaded and played in a song.
 
 - **Your own reels.** The tape has eight places for reels you make on the new Reels page: a sound from a file, the
   microphone or the Internet Archive (public domain or CC0 only), trimmed, cut into slices by silence or by hand, and
@@ -12,6 +14,22 @@
   (LOADING REELS; keys are ignored), then says REELS LOADED and how many. An interrupted load leaves none (REELS LOAD
   STOPPED after five seconds) and touches nothing else: projects, sounds and the films stay. It is refused while the
   sequencer plays; the old reels are kept.
+- **Reels are sounds of their own.** With reels loaded, PRESET goes on past 80: sound 81 is your first reel, by its
+  name, as far as 88. Each plays its reel as VOICES plays a film. TONE, SPEED, REVERSE, HOLD and WOW work on it
+  until the FM-1 is switched off; SAVE keeps sounds 1 to 80 only. On the sequencer's tape track PRESET finds them
+  after the TAPE sounds, and a MIDI program change reaches them.
+- **The tape's knobs:** REEL, TONE, SPEED, ECHO on the first page; HOLD, REVERSE, WOW, ROOM on the second. ECHO and
+  ROOM are the delay's and the room's amounts, here beside the reel. HOLD and REVERSE are switches: one click, OFF or
+  ON. (REVERSE was a knob on the first page.)
+- **On the page:** Cut by silence measures the recording's own noise and cuts above it, so an old film with a loud
+  floor is still cut at its pauses. Each slice has a tick: leave out the ones you do not want and the reel is the
+  kept ones end to end. A reel longer than the whole tape can still be heard, plainly, while you cut it down. The
+  steps to play a reel on the FM-1 are beside the Load button, and the tape's panel scrolls in a short window.
+- A reel's name longer than six letters is drawn smaller on the FM-1's screen, so it does not run into TONE's value.
+- The site's Reels page loads its scripts by addresses that carry the version, so a browser cannot mix a kept script
+  of the last release with this one's.
+- **Going back to 0.6:** a project saved with a track on a reel's sound (81 to 88) opens in 0.6 with that track on
+  sound 1 to 8 instead. Nothing else in it changes.
 - **REEL past the films** (6 and up) now names the eight places, 6 to 13, and 14 and up go round again. An empty place
   says EMPTY and is silent. A device that never loads reels plays the films as before. (REEL 6 to 99 used to repeat the films.)
 - **Clearing a project asks first.** HOME and REC held for two seconds now says CLEAR PROJECT n? HOLD AGAIN, and

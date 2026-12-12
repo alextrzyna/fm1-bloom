@@ -21,6 +21,14 @@ fi
 [ -f "$OUT/companion/companion.js" ] && [ -f "$OUT/fm1ports.js" ] || { echo "make_site.sh: the site has no companion/companion.js or fm1ports.js (fm1.toml companion = true): the Reels page loads through them"; exit 1; }
 mkdir -p "$OUT/reels"
 cp $W/index.html $W/reels.js $W/bank.js $W/audio.js $W/store.js $W/link.js $W/archive.js $W/worklet.js $W/tape.wasm "$OUT/reels/"
+# Every address the page loads its own parts by carries the version, so a browser that kept the last release's
+# scripts cannot mix them with this one's (a script that imports a name its kept neighbour lacks stops the page).
+# Each part is named the same way everywhere: a module loaded under two addresses would be two modules.
+for f in index.html reels.js bank.js audio.js store.js link.js archive.js worklet.js; do
+    sed -E "s#\"(\./)?(reels|bank|audio|store|link|archive|worklet)\.js\"#\"\1\2.js?v=$2\"#g; s#\"tape\.wasm\"#\"tape.wasm?v=$2\"#g" "$OUT/reels/$f" > "$OUT/reels/$f.tmp"
+    mv "$OUT/reels/$f.tmp" "$OUT/reels/$f"
+done
+grep -q "src=\"reels.js?v=$2\"" "$OUT/reels/index.html" && grep -q "\"./bank.js?v=$2\"" "$OUT/reels/reels.js" || { echo "make_site.sh: the Reels page's addresses were not versioned"; exit 1; }
 sed '/<header class="site">/s#<a href="install/">Install</a>#&<a href="reels/">Reels</a>#' "$OUT/index.html" > "$OUT/index.html.tmp"
 mv "$OUT/index.html.tmp" "$OUT/index.html"
 grep -q '<header class="site">.*reels/">Reels</a>' "$OUT/index.html" || { echo "make_site.sh: no Install link in the index's header to put Reels beside"; exit 1; }

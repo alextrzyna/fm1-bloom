@@ -3,7 +3,7 @@
 //   FIXTURES  the folder `reelbank.py fixtures` wrote: the JavaScript must make the Python's bytes
 //   BANKS     the folder run_tests.sh made film 0's bank and the broken banks in (bank_f0.bank, bank_break_RULE.bank)
 import { readFileSync } from "node:fs";
-import { packBlock, unpackBlock, mulaw, autoSlices, buildBank, checkBank, reelSize, runs, bankRoom } from "../web/reels/bank.js";
+import { packBlock, unpackBlock, mulaw, autoSlices, pauseSlices, buildBank, checkBank, reelSize, runs, bankRoom } from "../web/reels/bank.js";
 
 const [fx, banks] = process.argv.slice(2);
 let fails = 0;
@@ -83,6 +83,34 @@ for (const [rule, word] of Object.entries(WORD)) {
 for (const c of json(`${fx}/slices.json`)) {
   const got = autoSlices(f32(`${fx}/${c.file}`), c.rate, c.most);
   ok(same(got, c.cuts), `autoSlices ${c.file} rate ${c.rate.toFixed(0)} most ${c.most}: ${got.length} cuts`);
+}
+
+// the rule that hears the noise floor (pauseSlices): four bursts of "speech" with pauses, clean and then under hiss
+// and crackle as loud as an old film's (the plain rule finds no pause there)
+{
+  const rate = 14705.88, n = Math.round(rate * 4), starts = [0.2, 1.2, 2.1, 3.1].map((t) => Math.round(t * rate));
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296 - 0.5;
+  const speech = new Float32Array(n);
+  for (const s of starts)
+    for (let i = 0; i < Math.round(0.55 * rate); i++)
+      speech[s + i] = 0.6 * Math.sin(2 * Math.PI * 180 * i / rate) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 6 * i / rate)) * Math.min(1, i / 60);
+  const near = (cuts) => cuts.length === 4 && cuts[0] === 0 && [1, 2, 3].every((k) => cuts[k] <= starts[k] && starts[k] - cuts[k] < 0.04 * rate);
+  const clean = pauseSlices(speech, rate, 16);
+  ok(same(clean.cuts, autoSlices(speech, rate, 16)) && near(clean.cuts), `pauseSlices on a clean sound: the plain rule's cuts (${clean.cuts.join(" ")})`);
+  const noisy = Float32Array.from(speech, (v) => v + 0.2 * rnd());           // hiss about 17 dB under the speech
+  for (let t = 0.05; t < 4; t += 0.37) noisy[Math.round(t * rate)] += 0.9;    // crackle: single-sample clicks, some in the pauses
+  const plain = autoSlices(noisy, rate, 16), got = pauseSlices(noisy, rate, 16);
+  ok(plain.length === 1, `the plain rule finds no pause under the hiss (${plain.length} slice)`);
+  ok(near(got.cuts), `pauseSlices under hiss and crackle: a cut before each burst (${got.cuts.join(" ")}; want just before ${starts.join(" ")})`);
+  ok(got.floor > 0.04 && got.floor < 0.08 && got.limit > got.floor * 1.5 && got.limit < 0.3, `it says the floor and the level it cut under (${got.floor.toFixed(3)}, ${got.limit.toFixed(3)})`);
+  const hiss = Float32Array.from({ length: n }, () => 0.2 * rnd());
+  ok(pauseSlices(hiss, rate, 16).cuts.length === 1, "noise alone: one slice");
+  const tone = Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin(2 * Math.PI * 220 * i / rate));
+  ok(pauseSlices(tone, rate, 16).cuts.length === 1, "a sound with no pause: one slice");
+  ok(pauseSlices(new Float32Array(0), rate, 16).cuts.length === 1 && pauseSlices(new Float32Array(n), rate, 16).cuts.length === 1, "nothing, and silence: one slice");
+  const many = pauseSlices(noisy, rate, 3).cuts;
+  ok(many.length === 3 && many[0] === 0, `no more than the most asked for (${many.join(" ")})`);
 }
 
 // mu-law on 10,000 random samples

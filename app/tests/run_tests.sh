@@ -69,6 +69,7 @@ run migrate build/host/migrate
 run tape build/host/tape
 python3 tests/tape_check.py build/host/tape
 run reels_places build/host/places
+run tape_knobs build/host/tapeknobs
 python3 tests/tape_check.py build/host/places places
 run mix build/host/mix
 run mix_pan build/host/mix
@@ -114,5 +115,10 @@ sh tests/reels_serve.sh
 build/host/bloom_host $R/reels_load.txt $R > $R/log.txt || true
 tail -1 $R/log.txt
 if grep -q FAIL $R/log.txt || ! tail -1 $R/log.txt | grep -q "^host: .* simulated"; then grep FAIL $R/log.txt; echo "reels_load did not run to its end"; exit 1; fi
+# the reels as sounds past 80 (reels_presets.txt), with the same banks
+"$PY" tests/reels_check.py --frames tests/reels_presets.txt $R/reels_presets.txt $R
+build/host/bloom_host $R/reels_presets.txt $R > $R/presets_log.txt || true
+tail -1 $R/presets_log.txt
+if grep -q FAIL $R/presets_log.txt || ! tail -1 $R/presets_log.txt | grep -q "^host: .* simulated"; then grep FAIL $R/presets_log.txt; echo "reels_presets did not run to its end"; exit 1; fi
 "$PY" tests/reels_check.py free $R/before.flash
 "$PY" tests/reels_check.py check $R

@@ -42,8 +42,8 @@ p { margin: 0 0 .8rem; }
 
 /* the layout: the work on the left, the tape beside it; on a narrow screen one column, the tape after the sound */
 .grid { display: grid; gap: 1.2rem 2rem; grid-template-columns: minmax(0, 1fr) 340px; grid-template-areas: "bring tape" "edit tape"; align-items: start; }
-.bring { grid-area: bring; } .edit { grid-area: edit; } .tape { grid-area: tape; position: sticky; top: 16px; }
-@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bring" "tape" "edit"; } .tape { position: static; } }
+.bring { grid-area: bring; } .edit { grid-area: edit; } .tape { grid-area: tape; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }   /* (in a short window it scrolls by itself: its Load button must be reachable) */
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "bring" "tape" "edit"; } .tape { position: static; max-height: none; overflow-y: visible; } }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 14px; padding: 1rem 1.2rem 1.1rem; }
 .edit > .card + .card { margin-top: 1.2rem; }
 
@@ -139,6 +139,11 @@ button.main, .btn.main { background: var(--accent); color: var(--on-accent); bor
 #reels li .acts button { min-height: 2rem; min-width: 2rem; padding: 0 .4rem; justify-content: center; border-color: var(--rule); }
 #reels:empty, #reels:empty + #reels-why { display: none; }
 #reels-why { margin: -.4rem 0 1rem; }
+#reels:empty ~ #play-how { display: none; }
+#play-how { border: 2px solid var(--accent); border-radius: 10px; padding: .8rem 1rem .3rem; margin: 0 0 1.2rem; }
+#play-how h3 { font: 600 1.05rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .4rem; }
+#play-how ol { margin: 0 0 .6rem; padding-left: 1.3rem; }
+#play-how li { margin-bottom: .25rem; }
 #clear-store { margin-top: .6rem; }
 .load { margin: 0 0 1rem; }
 #load-why { margin: .5rem 0 0; font-size: .9rem; color: var(--muted); }
@@ -208,7 +213,16 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
 .keys button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .keys button.on kbd { color: var(--on-accent); }
 #pv-status:empty { display: none; }
-#pv-status { color: var(--muted); margin: .6rem 0 0; }
+#pieces-box { margin-top: 1rem; border-top: 1px solid var(--rule); padding-top: .8rem; }
+#pieces-box h3 { font: 600 1.05rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: 0 0 .3rem; }
+#pieces { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .3rem 1.2rem; }
+#pieces li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .1rem .6rem; padding: .3rem .5rem; border: 1px solid var(--rule); border-radius: 8px; }
+#pieces li.out { opacity: .62; }
+#pieces li input { accent-color: var(--accent); }
+#pieces li label { display: flex; gap: .45rem; align-items: center; font-weight: 600; }
+#pieces li .when { grid-column: 1; color: var(--muted); font-size: .88rem; }
+#pieces li button { grid-column: 2; grid-row: 1 / span 2; min-height: 2rem; padding: 0 .7rem; }
+#pv-status { border-left: 4px solid var(--accent); padding: .1rem 0 .1rem .8rem; margin: 0 0 .8rem; font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -281,9 +295,20 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
       <div class="meter" id="meter" role="meter" aria-valuemin="0" aria-valuemax="155432" aria-valuenow="0" aria-label="Bytes used of the tape"></div>
       <p id="meter-text" class="num"></p>
       <p id="meter-left" class="num"></p>
-      <ol id="reels" aria-label="The reels, in the order the FM-1's REEL knob finds them" aria-describedby="reels-why"></ol>
-      <p id="reels-why" class="small">The numbers are REEL on the FM-1: 0 to 5 are the films, 6 to 13 the eight places for
-        your reels, in this order.</p>
+      <ol id="reels" aria-label="The reels, in the order the FM-1's PRESET knob finds them" aria-describedby="reels-why"></ol>
+      <p id="reels-why" class="small">The numbers are the sounds on the FM-1: its own are 1 to 80, and your reels come
+        after them, 81 to 88, in this order.</p>
+      <div id="play-how">
+        <h3 id="play-how-h">To play them on the FM-1</h3>
+        <ol aria-labelledby="play-how-h">
+          <li>Load them: the button below.</li>
+          <li>Turn <b>PRESET</b> up past 80. The next sound is <b>81 <span id="play-first">and your reel's name</span></b>.</li>
+          <li>Play from the lowest F: each key is a slice.</li>
+        </ol>
+        <p class="small">TONE, SPEED and REVERSE work on a reel's sound until the FM-1 is switched off: SAVE keeps
+          sounds 1 to 80 only. To keep a reel worn, slow or backwards, turn REEL on a TAPE sound (64 to 67) past the
+          films: your reels are 6 to 13 there.</p>
+      </div>
       <div class="load" id="link">
         <div class="row">
           <button type="button" class="main" id="load" disabled>Load onto the FM-1</button>
@@ -351,6 +376,15 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
           <!-- later: "Cut by words" (a speech model, on first use only) goes here -->
           <span class="small num" id="slice-count"></span>
         </div>
+        <div id="pieces-box" hidden>
+          <h3 id="pieces-h">Keep which slices?</h3>
+          <p class="small" id="pieces-say"></p>
+          <div class="row">
+            <button type="button" id="keep-all">Keep all</button>
+            <button type="button" id="keep-none">Leave all out but the first</button>
+          </div>
+          <ol id="pieces" aria-labelledby="pieces-h"></ol>
+        </div>
       </div>
 
       <div class="card">
@@ -378,11 +412,11 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
       <div class="card">
         <h2><span class="n">4</span>Hear it as the FM-1 will</h2>
         <p class="hint">The same playback code the FM-1 runs, on the same bytes, before the FM-1's room and wow. A key a slice: hold it (or the computer's key under it) to play on through the reel; let go and it stops. On the FM-1's own keys the slices start at the lowest F; over MIDI, at note 36, a C.</p>
+        <p id="pv-status" role="status"></p>
         <div class="keys" id="keys"></div>
         <div class="row">
           <span class="check"><input type="checkbox" id="oneshot"> <label for="oneshot">To the slice's end, whatever the key does</label></span>
         </div>
-        <p id="pv-status" role="status"></p>
       </div>
     </section>
   </div>

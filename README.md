@@ -26,6 +26,11 @@ runs the same firmware code on a computer.
 [The sequencer video](https://youtube.com/shorts/ptgQUpz_t0c) shows a pattern being made by hand, with each control lit as it is used, and then
 the demo song that comes with BLOOM: six tracks and six patterns, played by the FM-1 alone.
 
+[Your own sounds on the tape](https://youtu.be/_W_J7LvF2oY) follows a sound from the Internet Archive to a song: a
+search on the Reels page finds a film of 1950, a passage is cut into slices, three are kept and loaded onto the FM-1,
+and there they are sound 81, a key a slice, and steps on the sequencer's tape track. The music under it is BLOOM,
+and its voice is the reel being made.
+
 [Another video](https://youtube.com/shorts/9cYPNDdh0mE) shows the screen with every part at once: strips of sand, one a part,
 each moved by how loud its part is.
 

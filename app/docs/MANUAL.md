@@ -27,7 +27,7 @@ At power-on the name is written in sand and shaken into the first sound's figure
 
 | Control | What it does |
 |---|---|
-| PRESET | Choose a sound, 1 to 80 |
+| PRESET | Choose a sound, 1 to 80, and after them [your own reels](#your-own-reels), 81 to 88 |
 | ALGO | Change this sound's model: STRING, GONG, BOWL, DRUM, KIT, TAPE. In the sequencer's view: choose the track |
 | SELECT | Turn the page |
 | EDIT | Next page |
@@ -60,7 +60,7 @@ page, ARP, belongs to the instrument and not to the sound.
 | BOWL | DECAY, BRIGHT, MALLET, BOW | BEAT, MATERIAL, ATTACK, CHORUS |
 | DRUM | DECAY, OVERTONE, SNAP, FALL | NOISE, COLOUR, N.DECAY, CHORUS |
 | KIT | (none) | CHORUS |
-| TAPE | REEL, TONE, SPEED, REVERSE | HOLD, WOW |
+| TAPE | REEL, TONE, SPEED, ECHO | HOLD, REVERSE, WOW, ROOM |
 
 | Page | Knobs |
 |---|---|
@@ -139,8 +139,13 @@ word, on the films); hold it and the tape runs on from there.
   the page lists them. A place with no reel says EMPTY and is silent.
 - **TONE:** dull to clear.
 - **SPEED:** slower and lower, or faster and higher, by semitones.
-- **REVERSE:** play backwards.
-- **HOLD:** off, the tape runs while the key is held; on, it plays only the one word.
+- **ECHO:** how much of it goes into the delay. It is the FRACTURE page's ECHO, here beside the reel; the delay's TIME,
+  FRACTURE and REGEN are on that page.
+- **HOLD:** a switch. OFF, the tape runs while the key is held; ON, it plays only the one word.
+- **REVERSE:** a switch. ON plays backwards.
+- **ROOM:** how much of it goes into the room. It is the ROOM page's ROOM, here with the tape's own.
+
+HOLD and REVERSE say OFF or ON: one click of the knob to the right is ON, one to the left OFF.
 - **WOW:** how much the whole instrument's sound wobbles, as on a worn machine.
 
 The films' words are in [SOURCES.md](../samples/SOURCES.md).
@@ -162,13 +167,22 @@ choose:
 The page shows how much of the tape is used, and plays each reel through the same code the FM-1 runs, so what you hear
 there is what the FM-1 plays, before its room and its wow. Lower and grainier is a sound in itself: it is also how more fits.
 
+[A video](https://youtu.be/_W_J7LvF2oY) shows all of it, from finding a sound to playing it in a song.
+
 **Making a reel.** Bring a sound by choosing a file, recording from the microphone, or finding one in the Internet
 Archive (only items marked public domain or CC0 are offered). Trim it by dragging its ends, cut it into slices
 (by silence, or by hand), name it (ten capitals or digits, which the FM-1's screen shows), and choose its wear. Each
 slice is a key on the FM-1, from the lowest F (over MIDI, from note 36). You can keep up to eight reels.
 
-**The places.** Your reels are REEL 6 to 13, in the order the page lists them. Choose a TAPE sound first, then turn REEL past the films and the
-screen shows each reel's name. A place with no reel says EMPTY and plays nothing. A TAPE sound's REEL setting is what
+**The places.** Each reel is a sound of its own, after the 80: turn PRESET up past 80 and the next is 81 with your
+first reel's name, then 82, as far as 88, in the order the page lists them. They are there only while the reels are.
+Each plays its reel as VOICES plays a film. TONE, SPEED, REVERSE, HOLD and WOW work on it, but SAVE keeps sounds 1 to
+80 only: a change to a reel's sound lasts until the FM-1 is switched off or the reels are loaded again. Its REEL and
+its model are fixed. A program change reaches them too (81 is program 80).
+
+Your reels are also REEL 6 to 13 of every TAPE sound. To keep a reel worn, slow or backwards, turn PRESET to a TAPE
+sound (64 to 67), then turn knob 1, which is REEL on its first page, up past the films (the last is SPRING) and the
+screen shows each reel's name. SAVE keeps that. A place with no reel says EMPTY and plays nothing. A TAPE sound's REEL setting is what
 chooses them, so the sequencer's tape track and MIDI channels 5 and 6 (CC 16) play them too.
 
 **Loading.** Chrome or Edge, with the FM-1 connected by USB, and the sequencer stopped. Press Load onto the FM-1 on the page.
@@ -321,7 +335,7 @@ over MIDI.
 | KIT | 54 KIT |
 | TAPE | 64 VOICES, 65 OLD FILM, 66 BACKWARDS, 67 SLOW TAPE |
 
-Slots 68 to 80 are free for your own.
+Slots 68 to 80 are free for your own. With reels of your own loaded, 81 to 88 are those reels, one each.
 
 ## MIDI
 

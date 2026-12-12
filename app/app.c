@@ -13,8 +13,11 @@
 #include "dsp/tape.h"
 #include "reelmap.h"
 
-#define NPATCH 80u
-static uint8_t bank[NPATCH][RES_PATCH];
+#define NPATCH 80u                  /* the sounds SAVE keeps */
+#define NALL (NPATCH + TAPE_SLOTS) /* and after them a sound for each of the person's reels (reel_sounds): never saved */
+static uint8_t bank[NALL][RES_PATCH];
+static uint8_t reel_top;           /* how many of those PRESET reaches: up to the last reel the bank holds */
+static uint32_t npick(void) { return NPATCH + reel_top; }
 static uint8_t cur, dirty, page;
 static int8_t octave;
 static uint8_t held_oct = 2;              /* the patch's octave, taken when no key is down (a held key finds its note off) */
@@ -264,7 +267,7 @@ static uint32_t lk_step_count(uint32_t pat, uint32_t trk, uint32_t step)
         if (lk_idx(l->rec[i]) != idx)
             continue;
         if ((l->rec[i][1] >> 1 & 15u) == LK_SOUND    /* another sound: not while the track's is a kit or a tape, or that one is */
-            && (trk >= SQ_KIT || bank[sq.patch[trk % SQ_TRACKS] % NPATCH][R_MODEL] >= RES_KIT || bank[(l->rec[i][2] & 127u) % NPATCH][R_MODEL] >= RES_KIT))
+            && (trk >= SQ_KIT || bank[sq.patch[trk % SQ_TRACKS] % NALL][R_MODEL] >= RES_KIT || bank[(l->rec[i][2] & 127u) % NPATCH][R_MODEL] >= RES_KIT))
             continue;
         c++;
     }
@@ -794,7 +797,7 @@ static void midi_in(void)                    /* audio interrupt */
             res_part_pressure(prt, d1, (float)d2 * (1.0f / 127.0f));
         else if (st == 0xD0u)
             res_part_pressure(prt, 128u, (float)d1 * (1.0f / 127.0f));
-        else if (st == 0xC0u && d1 < NPATCH) {
+        else if (st == 0xC0u && d1 < npick()) {
             if (prt == 0u)
                 midi_pc = (uint8_t)(d1 + 1u);            /* the panel follows: the main loop's */
             else if (prt < RES_KITPART)
@@ -888,7 +891,7 @@ static void mix_apply(uint32_t t)            /* track t's place in the mix, to i
 {
     const uint32_t pan = sq.mix[MX_PAN][t % SQ_TRACKS], sp = sq.mix[MX_SPACE][t % SQ_TRACKS], ec = sq.mix[MX_ECHO][t % SQ_TRACKS];
     if (t == SQ_TAPE) {
-        deck_from(0u, bank[sq.patch[SQ_TAPE] % NPATCH], sq.level[SQ_TAPE]);
+        deck_from(0u, bank[sq.patch[SQ_TAPE] % NALL], sq.level[SQ_TAPE]);
         tape_set(0u, TP_PAN, pan);
         if (sp != MX_SOUND)
             tape_set(0u, TP_ROOM, sp);
@@ -902,7 +905,7 @@ static void mix_apply(uint32_t t)            /* track t's place in the mix, to i
     res_part_send(t, sp == MX_SOUND ? -1 : (int)sp);
     if (t < SQ_KIT) {
         res_part_spread(t, sq.mix[MX_WIDTH][t]);
-        res_part_echo(t, ec == MX_SOUND ? (uint32_t)bank[sq.patch[t] % NPATCH][R_ECHO] * 127u / 99u : ec);
+        res_part_echo(t, ec == MX_SOUND ? (uint32_t)bank[sq.patch[t] % NALL][R_ECHO] * 127u / 99u : ec);
     }
 }
 
@@ -999,23 +1002,23 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         else if (e.type == AEV_MIX)
             mix_apply(e.b);
         else if (e.type == AEV_PATCH && e.b && e.b < SQ_KIT) {   /* a track's sound: its part's patch, and its way into the delay */
-            res_part_patch(e.b, bank[e.a % NPATCH]);
+            res_part_patch(e.b, bank[e.a % NALL]);
             mix_apply(e.b);
         } else if (e.type == AEV_PATCH) {
-            res_patch(bank[e.a % NPATCH]);
-            fx_from(bank[e.a % NPATCH]);
+            res_patch(bank[e.a % NALL]);
+            fx_from(bank[e.a % NALL]);
             if (demo_fx_once) {
                 demo_fx_once = 0;
                 demo_fx();
             }
-            panel_tape = bank[e.a % NPATCH][R_MODEL] == RES_TAPE;
+            panel_tape = bank[e.a % NALL][R_MODEL] == RES_TAPE;
         } else if (e.type == AEV_BYTE && (e.b >> 8) && (e.b >> 8) < SQ_KIT) {
-            res_part_patch(e.b >> 8, bank[sq.patch[e.b >> 8] % NPATCH]);
+            res_part_patch(e.b >> 8, bank[sq.patch[e.b >> 8] % NALL]);
             mix_apply(e.b >> 8);
         } else if (e.type == AEV_BYTE) {
             res_patch_byte(e.b & 255u, e.a);
-            fx_from(bank[sq.patch[0] % NPATCH]);
-            panel_tape = bank[sq.patch[0] % NPATCH][R_MODEL] == RES_TAPE;
+            fx_from(bank[sq.patch[0] % NALL]);
+            panel_tape = bank[sq.patch[0] % NALL][R_MODEL] == RES_TAPE;
         } else if (e.type == AEV_PLAY) {
             if (e.a)
                 sq_start();
@@ -1229,7 +1232,7 @@ static void sq_read(uint32_t p)              /* project p from the flash: its pa
             sq.locks[i].n = 0;
     sq.ver = 2;
     for (t = 0; t < SQ_TRACKS; t++)
-        sq.patch[t] = (uint8_t)(sq.patch[t] % NPATCH);
+        sq.patch[t] = (uint8_t)(sq.patch[t] % NALL);
     sq_proj = (uint8_t)p;
     sq_pdirty = sq_sdirty = 0;
 }
@@ -1281,7 +1284,7 @@ void app_init(void)
     reel_take(1);                            /* the person's reels, if a bank in the flash holds */
     fx_init(room, echo, cho);
     frozen = 0;
-    if (plat_store_load(OBJ_BANK, bank[0], sizeof bank) != (int)sizeof bank)
+    if (plat_store_load(OBJ_BANK, bank[0], NPATCH * RES_PATCH) != (int)(NPATCH * RES_PATCH))
         factory_bank();
     for (n = 0; n < NPATCH; n++)
         res_sanitize(bank[n]);
@@ -1350,7 +1353,7 @@ static const char *const KNOB_NAME[RES_MODELS][8] = {
     {"DECAY", "BRIGHT", "MALLET", "BOW", "BEAT", "MATERIAL", "ATTACK", "CHORUS"},
     {"DECAY", "OVERTONE", "SNAP", "FALL", "NOISE", "COLOUR", "N.DECAY", "CHORUS"},
     {"-", "-", "-", "-", "-", "-", "-", "CHORUS"},
-    {"REEL", "TONE", "SPEED", "REVERSE", "HOLD", "WOW", "-", "-"}};
+    {"REEL", "TONE", "SPEED", "ECHO", "HOLD", "REVERSE", "WOW", "ROOM"}};
 static const char *const FX_NAME[8] = {"ECHO", "TIME", "FRACTURE", "REGEN", "ROOM", "SIZE", "LEVEL", "OCTAVE"};
 static const char *const PAGE_NAME[NPAGE] = {"SOUND 1", "SOUND 2", "FRACTURE", "ROOM", "ARP"};
 #define PAGE_ARP 4u                    /* the arpeggiator's page: the instrument's, not the sound's (not saved) */
@@ -1360,6 +1363,12 @@ static const char *const ARP_STEP[6] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "
 static uint8_t arp_last = ARP_UP;
 static const uint8_t KNOB_AT[NKNOB] = {R_DECAY, R_BRIGHT, R_HARD, R_A, R_B, R_C, R_D, R_CHORUS,
                                        R_ECHO, R_TIME, R_FRACT, R_REGEN, R_SPACE, R_SIZE, R_LEVEL, R_OCT, 0, 0, 0, 0};
+/* a TAPE sound's own eight: the delay's amount with its first three, then its two switches, WOW and the room's
+ * amount (the same bytes as ever: REVERSE is R_A, HOLD R_B, WOW R_C; ECHO and ROOM are their own pages' too) */
+static const uint8_t TAPE_AT[8] = {R_DECAY, R_BRIGHT, R_HARD, R_ECHO, R_B, R_A, R_C, R_SPACE};
+static const char *const TAPE_LOCK[3] = {"TONE", "SPEED", "REVERSE"};   /* a step's locks of a TAPE sound (LK 0..2) */
+static uint32_t knob_at(uint32_t m, uint32_t q) { return m == RES_TAPE && q < 8u ? TAPE_AT[q] : KNOB_AT[q]; }
+static int knob_switch(uint32_t m, uint32_t at) { return m == RES_TAPE && (at == R_A || at == R_B); }   /* OFF under 50, ON from it */
 
 static void text_cat(char *d, const char *s)
 {
@@ -1607,7 +1616,7 @@ static void select_patch(uint32_t n)         /* the chosen track's sound */
         app_say("KIT", "ONE SET OF DRUMS");
         return;
     }
-    cur = (uint8_t)(n % NPATCH);
+    cur = (uint8_t)(n % NALL);
     sq.patch[TRK] = cur;
     sq_changed();
     if (ui.keys == 0u)
@@ -1622,9 +1631,14 @@ static void set_byte(uint32_t at, uint32_t v)
 {
     if (TRK == SQ_KIT || bank[cur][at] == v)
         return;
+    if (cur >= NPATCH && (at == R_MODEL || at == R_DECAY)) {   /* a reel's own sound: TAPE, and that reel */
+        app_say("REEL SOUND", at == R_MODEL ? "TAPE ONLY" : "REEL IS FIXED");
+        return;
+    }
     bank[cur][at] = (uint8_t)v;
     ev_push(AEV_BYTE, v, at | TRK << 8);
-    dirty = 1;
+    if (cur < NPATCH)                        /* (a reel's sound is not SAVE's to keep) */
+        dirty = 1;
     ui.redraw = 1;
 }
 
@@ -1838,7 +1852,7 @@ static void step_key_up(uint32_t now)
  * drum's seven, its pan and its room; the tape tone, speed and reverse, pan, room and echo. */
 static int lock_swap(void)                   /* the held step plays another sound: which (-1: the track's) */
 {
-    const uint8_t *own = bank[sq.patch[TRK] % NPATCH];
+    const uint8_t *own = bank[sq.patch[TRK] % NALL];
     const int v = TRK < SQ_KIT && own[R_MODEL] < RES_KIT ? lk_get(sq_patn % SQ_PATS, TRK, ui.st_idx, 0u, LK_SOUND) : -1;
     return v >= 0 && bank[(uint32_t)v % NPATCH][R_MODEL] < RES_KIT ? v % (int)NPATCH : -1;
 }
@@ -1846,7 +1860,7 @@ static int lock_swap(void)                   /* the held step plays another soun
 static const uint8_t *lock_patch(void)       /* the sound the held step plays: the track's (the kit: the chosen drum's), or its own */
 {
     const int sw = lock_swap();
-    return TRK == SQ_KIT ? res_kit_patch(ui.lane) : bank[sw >= 0 ? (uint32_t)sw : sq.patch[TRK] % NPATCH];
+    return TRK == SQ_KIT ? res_kit_patch(ui.lane) : bank[sw >= 0 ? (uint32_t)sw : sq.patch[TRK] % NALL];
 }
 
 static int lock_has(uint32_t what)           /* the chosen track's steps can lock it */
@@ -1859,7 +1873,7 @@ static int lock_has(uint32_t what)           /* the chosen track's steps can loc
     if (what == LK_ECHO)
         return TRK != 0u && TRK != SQ_KIT && m != RES_DRUM;
     if (what == LK_SOUND)                    /* (a kit or a tape sound's track plays that, on every step) */
-        return TRK < SQ_KIT && bank[sq.patch[TRK] % NPATCH][R_MODEL] < RES_KIT;
+        return TRK < SQ_KIT && bank[sq.patch[TRK] % NALL][R_MODEL] < RES_KIT;
     return 0;
 }
 
@@ -1891,7 +1905,7 @@ static uint32_t lock_base(uint32_t what)     /* what the step plays with while i
     if (sq.mix[what == LK_SPACE ? MX_SPACE : MX_ECHO][TRK] != MX_SOUND)
         return sq.mix[what == LK_SPACE ? MX_SPACE : MX_ECHO][TRK];
     if (what == LK_SPACE && TRK < SQ_KIT)    /* (a step that plays another sound keeps the track's room send: sq_step_lock) */
-        p = bank[sq.patch[TRK] % NPATCH];
+        p = bank[sq.patch[TRK] % NALL];
     return (uint32_t)p[what == LK_SPACE ? R_SPACE : R_ECHO] * 127u / 99u;
 }
 
@@ -1904,7 +1918,7 @@ static int lock_text(uint32_t k, char *name, char *val)   /* knob k of the lock 
     if (what < 0)
         return -1;
     v = lk_get(sq_patn % SQ_PATS, TRK, ui.st_idx, TRK == SQ_KIT ? ui.lane : 0u, (uint32_t)what);
-    text_cat(name, what == LK_PAN ? "PAN" : what == LK_SPACE ? "SPACE" : what == LK_ECHO ? "ECHO" : TRK == SQ_TAPE ? KNOB_NAME[RES_TAPE][1 + what] : KNOB_NAME[m][what]);
+    text_cat(name, what == LK_PAN ? "PAN" : what == LK_SPACE ? "SPACE" : what == LK_ECHO ? "ECHO" : TRK == SQ_TAPE ? TAPE_LOCK[what % 3] : KNOB_NAME[m][what]);
     {
         const int32_t x = v < 0 ? (int32_t)lock_base((uint32_t)what) : v;
         if (what == LK_PAN && x == 64)
@@ -2092,14 +2106,16 @@ static void knob_text(uint32_t k, char *t)   /* knob k's name and value, as the 
             int_text((int32_t)v[k], n);
     } else {
         const char *kn = q < 8u ? KNOB_NAME[m][q] : FX_NAME[q - 8u];
-        if (!KNOB_AT[q] || kn[0] == '-' || TRK == SQ_KIT)
+        if (!knob_at(m, q) || kn[0] == '-' || TRK == SQ_KIT)
             return;
         text_cat(t, kn);
         text_cat(t, " ");
         if (m == RES_TAPE && q == 0u)
             text_cat(n, tape_reel_name(p[R_DECAY] % tape_reels()));
+        else if (knob_switch(m, knob_at(m, q)))
+            text_cat(n, p[knob_at(m, q)] >= 50u ? "ON" : "OFF");
         else
-            int_text((int32_t)p[KNOB_AT[q]], n);
+            int_text((int32_t)p[knob_at(m, q)], n);
     }
     text_cat(t, n);
 }
@@ -2303,7 +2319,7 @@ static void input(void)
                 app_say("STOP", "TO SAVE");
                 continue;
             }
-            bad |= plat_store_save(OBJ_BANK, bank[0], sizeof bank) != 0;
+            bad |= plat_store_save(OBJ_BANK, bank[0], NPATCH * RES_PATCH) != 0;
             bad |= sq_write() != 0;
             if (!bad) {
                 dirty = 0;
@@ -2317,16 +2333,19 @@ static void input(void)
         if (ui.seqv && !ui.song && !sq_rec && ui.st_key != 255u)   /* a step held: the sound that step plays */
             lock_sound(e);
         else if (TRK == SQ_TAPE) {                /* the tape track: the next TAPE patch that way (its reel and how it plays) */
-            uint32_t n = cur, i;
-            for (i = 0; i < NPATCH; i++) {
-                n = (n + (e > 0 ? 1u : NPATCH - 1u)) % NPATCH;
+            const uint32_t np = npick();     /* (the reels' own sounds are TAPE: found here after the others) */
+            uint32_t n = cur < np ? cur : e > 0 ? np - 1u : 0u, i;
+            for (i = 0; i < np; i++) {
+                n = (n + (e > 0 ? 1u : np - 1u)) % np;
                 if (bank[n][R_MODEL] == RES_TAPE)
                     break;
             }
             if (bank[n][R_MODEL] == RES_TAPE)
                 select_patch(n);
-        } else
-            select_patch((uint32_t)((int32_t)cur + e + (int32_t)NPATCH * 8) % NPATCH);
+        } else if (cur >= npick())           /* on the sound of a reel that is gone: back among those there are */
+            select_patch(e > 0 ? 0u : npick() - 1u);
+        else
+            select_patch((uint32_t)((int32_t)cur + e + (int32_t)npick() * 8) % npick());
     }
     if ((e = plat_enc(EN_ALGO)) != 0) {
         ui.lockpg = 0;
@@ -2369,7 +2388,8 @@ static void input(void)
     }
     for (k = 0; k < 4u; k++)
         if ((e = plat_enc((int)(EN_K1 + k))) != 0) {
-            uint32_t at = KNOB_AT[page * 4u + k];
+            const uint32_t km = cur_patch()[R_MODEL] % RES_MODELS;
+            uint32_t at = knob_at(km, page * 4u + k);
             ui.spoke = (uint8_t)(k + 1u);    /* (its new value is said once the loop below has set it) */
             if (ui.seqv && ui.song) {        /* the song's: the slot's pattern and repeats, the song off / round / once, tempo */
                 uint8_t *g = &sq.song[ui.scur % SQ_SONG];
@@ -2433,8 +2453,10 @@ static void input(void)
                     arp_oct = (uint8_t)clamp((int32_t)arp_oct + e, 1, 3);
                 ui.redraw = 1;
             }
-            if (at && TRK != SQ_KIT)
-                    set_byte(at, (uint32_t)clamp((int32_t)bank[cur][at] + e, 0, at == R_OCT ? 4 : 99));
+            if (at && TRK != SQ_KIT && knob_switch(km, at))       /* a switch: a click one way on, the other off */
+                set_byte(at, e > 0 ? 99u : 0u);
+            else if (at && TRK != SQ_KIT)
+                set_byte(at, (uint32_t)clamp((int32_t)bank[cur][at] + e, 0, at == R_OCT ? 4 : 99));
         }
     if (ui.spoke) {                          /* a knob turned: its name and value, to a screen reader */
         char t[40];
@@ -2455,7 +2477,7 @@ static void input(void)
             sq_sdirty = was;
             ui.auto_t = t;
         } else {
-            sq.patch[0] = (uint8_t)(n % NPATCH);
+            sq.patch[0] = (uint8_t)(n % NALL);
             ev_push(AEV_PATCH, sq.patch[0], 0);
             ui.rows |= 1u;
         }
@@ -2625,7 +2647,7 @@ static void draw_lane(uint32_t l)
 {
     draws++;
     static const char *const TAG[SQ_TRACKS] = {"1", "2", "3", "4", "K", "T"};
-    const uint32_t m = l == SQ_TAPE ? RES_TAPE : l == 0u ? bank[sq.patch[0] % NPATCH][R_MODEL] : res_part_model(l);
+    const uint32_t m = l == SQ_TAPE ? RES_TAPE : l == 0u ? bank[sq.patch[0] % NALL][R_MODEL] : res_part_model(l);
     const float in = sq_mute >> l & 1u ? 0.0f : part_level(l);
     uint32_t x, y;
     int32_t q, w, ring, e0, spread, gain;
@@ -3178,15 +3200,23 @@ static void draw(void)
             continue;
         }
         kn = q < 8u ? KNOB_NAME[m][q] : FX_NAME[q - 8u];
-        if (!KNOB_AT[q] || kn[0] == '-')              /* (a kit has no values of its own) */
+        if (!knob_at(m, q) || kn[0] == '-')           /* (a kit has no values of its own) */
             continue;
         cv_text(x, 6, &FONT_XS, kn, C_GRAY);
-        int_text((int32_t)p[KNOB_AT[q]], t);
-        cv_text(x, 20, &FONT_B, m == RES_TAPE && q == 0u ? tape_reel_name(p[R_DECAY] % tape_reels()) : t, C_WHITE);
-        if (m == RES_TAPE && q == 0u)                     /* (the reel's name is as wide as it likes: no bar under it) */
+        int_text((int32_t)p[knob_at(m, q)], t);
+        if (m == RES_TAPE && q == 0u) {                   /* the reel's name: no bar under it; one longer than six letters
+                                                           * (a reel of the person's can have ten) in the small font, or
+                                                           * it runs into TONE's value */
+            const char *rn = tape_reel_name(p[R_DECAY] % tape_reels());
+            uint32_t len = 0;
+            while (rn[len])
+                len++;
+            cv_text(x, len > 6u ? 24 : 20, len > 6u ? &FONT_XS : &FONT_B, rn, C_WHITE);
             continue;
+        }
+        cv_text(x, 20, &FONT_B, knob_switch(m, knob_at(m, q)) ? (p[knob_at(m, q)] >= 50u ? "ON" : "OFF") : t, C_WHITE);
         cv_rect(x, 42, 48, 3, C_LINE);
-        cv_rect(x, 42, (int32_t)p[KNOB_AT[q]] * 48 / (KNOB_AT[q] == R_OCT ? 4 : 99), 3, hi);
+        cv_rect(x, 42, knob_switch(m, knob_at(m, q)) ? (p[knob_at(m, q)] >= 50u ? 48 : 0) : (int32_t)p[knob_at(m, q)] * 48 / (knob_at(m, q) == R_OCT ? 4 : 99), 3, hi);
     }
     for (k = 0; k < NPAGE; k++)
         cv_rect(6 + (int32_t)k * 9, 56, 6, 3, k == page ? hi : C_DIM);
@@ -3433,6 +3463,30 @@ static const uint8_t *reel_at(uint32_t logical, uint32_t n)   /* (tape_at_fn) n 
 
 static uint32_t reel_rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
+/* A sound for each of the person's reels, after the 80: the first TAPE sound of the factory's (VOICES) with that reel
+ * and the reel's name. Made anew whenever TAPE takes or drops a bank, so a change made to one lasts until then, or
+ * until the power goes: SAVE keeps the 80. PRESET reaches as far as the last reel there is (npick). */
+static void reel_sounds(void)
+{
+    uint32_t i, k, f = 0;
+    while (f + 1u < NFACTORY && FACTORY[f].v[R_MODEL] != RES_TAPE)
+        f++;
+    reel_top = 0;
+    for (i = 0; i < TAPE_SLOTS; i++) {
+        uint8_t *p = bank[NPATCH + i];
+        const char *s = tape_reel_name(TAPE_FILMS + i);
+        for (k = 0; k < RES_PATCH; k++)
+            p[k] = k < 17u ? FACTORY[f].v[k] : 0;
+        p[R_MODEL] = RES_TAPE;
+        p[R_DECAY] = (uint8_t)(TAPE_FILMS + i);
+        for (k = 0; k < 10u; k++)
+            p[RES_NAME + k] = (uint8_t)(*s ? *s++ : ' ');
+        res_sanitize(p);
+        if (tape_slices(TAPE_FILMS + i))
+            reel_top = (uint8_t)(i + 1u);
+    }
+}
+
 static void reel_take(int on)                /* TAPE takes the bank in the flash (on: if it holds) or none; silent meanwhile */
 {
     const uint8_t *h;
@@ -3440,6 +3494,7 @@ static void reel_take(int on)                /* TAPE takes the bank in the flash
     reel_n = (uint8_t)tape_bank_set(on ? reel_at : 0, REEL_ROOM);
     h = reel_n ? reel_at(0, REEL_HEAD) : 0;
     reel_len = h ? reel_rd32(h + 8) : 0u;    /* (a bank of no reels is none) */
+    reel_sounds();
     reel_hush = reel_load ? 2u : 0u;
 }
 
@@ -3460,6 +3515,12 @@ static void reel_end(const char *a, const char *b)   /* no load now: the sound a
     ui.rows |= 0x80u;                        /* (the sequencer's view, or the plate: all of it) */
     ui.was_seq = 1;
     ui.redraw = 1;
+    {                                        /* a track on a reel's own sound: that sound as it is made now */
+        uint32_t t;
+        for (t = 0; t < SQ_TRACKS; t++)
+            if (t != SQ_KIT && sq.patch[t] >= NPATCH)
+                ev_push(AEV_PATCH, sq.patch[t], t);
+    }
     app_say(a, b);
 }
 
@@ -3631,6 +3692,14 @@ int app_expect(const char *what, int *got)
         *got = (int)voices_now;
     else if (!strcmp(what, "decay"))
         *got = bank[cur][R_DECAY];
+    else if (!strcmp(what, "echo"))          /* the chosen sound's delay amount, its REVERSE and its HOLD (a TAPE sound's) */
+        *got = bank[cur][R_ECHO];
+    else if (!strcmp(what, "room"))
+        *got = bank[cur][R_SPACE];
+    else if (!strcmp(what, "rev"))
+        *got = bank[cur][R_A];
+    else if (!strcmp(what, "hold"))
+        *got = bank[cur][R_B];
     else if (!strcmp(what, "dirty"))
         *got = dirty;
     else if (!strcmp(what, "arp"))

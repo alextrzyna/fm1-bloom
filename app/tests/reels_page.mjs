@@ -313,6 +313,103 @@ const rms = (a) => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length);
   check(s.over > 0 && meter.includes(`Over by ${fmt(s.over)} bytes`), "30 s more: the meter is over, and says by how much", meter);
   check((await page.locator("#load").isDisabled()) && why.includes(fmt(s.over)), "Load is disabled and says by how much", why);
   check(await page.evaluate(() => window.reelsPage.bank() === null), "no bank to load while over");
+  {
+    // a reel longer than the whole tape cannot be heard as the FM-1 will: the page says so above the keys, and the
+    // keys still play it, plainly, so what to keep can be chosen by ear
+    const said = await page.textContent("#pv-status"), keys = page.locator("#keys button");
+    const above = await page.evaluate(() => !!(document.getElementById("pv-status").compareDocumentPosition(document.getElementById("keys")) & Node.DOCUMENT_POSITION_FOLLOWING));
+    check(/too long/i.test(said) && /plain/i.test(said) && /trim/i.test(said) && above, "a reel longer than the tape: said above the keys, with what to do", said);
+    check((await keys.count()) > 0 && !(await keys.first().isDisabled()), "its keys are not dead");
+    await keys.first().focus();
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(300);
+    const on = await page.evaluate(() => window.reelsPage.state().plain);
+    await page.keyboard.up("Enter");
+    await page.waitForTimeout(100);
+    const off = await page.evaluate(() => window.reelsPage.state().plain);
+    check(on === 1 && off === 0, "a key held plays the slice plainly, and stops when let go", `${on} then ${off}`);
+  }
+  {
+    // choosing the slices to keep: each slice of the sound is a row that can be heard and left out; the reel is then
+    // the kept ones end to end, and smaller
+    const sel = async () => { const st = await state(page); return { ...st.reels[st.selected], over: st.over, plain: st.plain }; };
+    const before = await sel(), rows = page.locator("#pieces li");
+    check(before.slices.length >= 3 && (await rows.count()) === before.slices.length, "the slices are listed, one a row", `${await rows.count()} rows, ${before.slices.length} slices`);
+    await rows.nth(1).locator("button").click();
+    await page.waitForTimeout(200);
+    const hearing = (await sel()).plain;
+    await rows.nth(1).locator("button").click();
+    await page.waitForTimeout(100);
+    check(hearing === 1 && (await sel()).plain === 0, "a row's Hear plays that slice, and stops it", `${hearing}`);
+    await page.click("#keep-none");
+    await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 1; }, null, { timeout: 10000 });
+    await rows.nth(2).locator("input").check();
+    await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 2; }, null, { timeout: 10000 });
+    const two = await sel(), ts = [before.t0, ...before.cuts, before.t1], want = (ts[1] - ts[0]) + (ts[3] - ts[2]);
+    check(two.drop.length === before.slices.length - 2 && Math.abs(two.seconds - want) < 0.01 && two.bytes < before.bytes / 4 && two.slices[0] === 0 &&
+          Math.abs(two.slices[1] / two.samples - (ts[1] - ts[0]) / want) < 0.01,
+          "all left out but the first and third: the reel is those two end to end, the second key the third slice", `${two.seconds.toFixed(2)} s (want ${want.toFixed(2)}), ${two.bytes} B of ${before.bytes}, starts ${two.slices.join(" ")} of ${two.samples}`);
+    check(two.over === 0 && !(await page.locator("#load").isDisabled()) && !(await page.locator("#keys button").first().isDisabled()) && (await page.locator("#keys button").count()) === 2 &&
+          !/too long/i.test(await page.textContent("#pv-status")), "now it fits: Load is offered, and its two keys play it as the FM-1 will", await page.textContent("#pv-status"));
+    check(await rows.first().locator("input").isChecked() && !(await rows.nth(1).locator("input").isChecked()) && await rows.nth(2).locator("input").isChecked(), "the rows show which are kept");
+    {
+      // another sound brought now is a reel of its own: all its slices kept
+      await page.setInputFiles("#file", three);
+      await settle(page, 4);
+      const fresh = await sel(), ticks = await rows.locator("input").evaluateAll((els) => els.map((e) => e.checked));
+      check(fresh.drop.length === 0 && fresh.slices.length === 3 && ticks.length === 3 && ticks.every(Boolean), "a sound brought after: all its slices kept", `${fresh.drop.length} left out, ticks ${ticks.join()}`);
+      // its trim moved (so it is cut anew): still all kept, and the slices left out before do not come back on the new cuts
+      await rows.nth(1).locator("input").uncheck();
+      await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 2; }, null, { timeout: 10000 });
+      await page.click("#cut-silence");
+      await page.waitForTimeout(300);
+      const recut = await sel();
+      check(recut.drop.length === 0 && recut.slices.length === 3, "Cut by silence again: every slice kept (what was left out goes with the old cuts)", `${recut.drop.length} left out, ${recut.slices.length} slices`);
+      // (still cut by silence here) a click on a trim's handle that moves nothing leaves what was left out alone
+      await rows.nth(1).locator("input").uncheck();
+      await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 2; }, null, { timeout: 10000 });
+      { const b = await page.locator("#trim-r").boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.up(); }
+      await page.waitForTimeout(400);
+      const held = await sel();
+      check(held.drop.length === 1 && held.slices.length === 2, "a trim's handle clicked, not moved: what was left out stays left out", `${held.drop.length} left out, ${held.slices.length} slices`);
+      await page.click("#keep-all");
+      await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 3; }, null, { timeout: 10000 });
+      // a cut added inside a slice that is left out: both halves stay out
+      const whole = await sel(), tw = [whole.t0, ...whole.cuts, whole.t1], longest = tw.slice(1).map((t, i) => t - tw[i]).reduce((m, d, i, a) => (d > a[m] ? i : m), 0);
+      await rows.nth(longest).locator("input").uncheck();
+      await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 2; }, null, { timeout: 10000 });
+      await page.click("#cut-add");
+      await page.waitForTimeout(400);
+      const halved = await sel();
+      check(halved.cuts.length === 3 && halved.slices.length === 2 && halved.drop.length === 2, "a cut added inside a slice left out: both halves stay out", `${halved.cuts.length} cuts, ${halved.slices.length} kept, ${halved.drop.length} left out`);
+      // a cut moved with the keys towards its neighbour stops short of it: no slice of no length
+      await page.locator('#cuts [data-i="2"]').focus();
+      for (let k = 0; k < 40; k++) await page.keyboard.press("Shift+ArrowLeft");
+      await page.waitForTimeout(300);
+      const near = (await sel()).cuts.slice().sort((x, y) => x - y);
+      check(near.length === 3 && near[2] - near[1] >= 0.004 && near[1] - near[0] >= 0.004, "a cut moved onto its neighbour stops beside it", near.map((c) => c.toFixed(3)).join(" "));
+      page.once("dialog", (d) => d.accept());
+      await page.locator("#reels li").nth(3).locator('[data-act="del"]').click();
+      await settle(page, 3);
+      await page.locator("#reels li .pick").nth(2).click();
+      await page.waitForTimeout(200);
+    }
+    await rows.first().locator("input").uncheck();
+    await page.waitForFunction(() => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === 1; }, null, { timeout: 10000 });
+    await rows.nth(2).locator("input").click();
+    await page.waitForTimeout(300);
+    check((await sel()).slices.length === 1 && await rows.nth(2).locator("input").isChecked(), "the last kept slice stays kept");
+    await page.waitForFunction(() => window.reelsPage.state().saved, null, { timeout: 10000 });
+    await page.reload();
+    await settle(page, 3);
+    await page.locator("#reels li .pick").nth(2).click();
+    const back = await sel();
+    check(back.drop.length === before.slices.length - 1 && back.slices.length === 1 && Math.abs(back.seconds - (ts[3] - ts[2])) < 0.01, "a reload keeps what was left out", `${back.drop.length} left out, ${back.seconds.toFixed(2)} s`);
+    await page.click("#keep-all");
+    await page.waitForFunction((n) => { const st = window.reelsPage.state(); return st.ready && st.reels[st.selected].slices.length === n; }, before.slices.length, { timeout: 10000 });
+    const again = await sel();
+    check(again.drop.length === 0 && again.bytes === before.bytes && again.slices.join() === before.slices.join() && again.over === before.over, "Keep all: the reel as it was", `${again.bytes} B`);
+  }
   await page.screenshot({ path: `${SHOTS}/session-over.png`, fullPage: true });
 
   // kept across a reload
@@ -518,6 +615,15 @@ const reelsOf = (s) => s.reels.map((r) => ({ name: r.name, slices: r.slices, sam
   check(got.dev.length > 0 && same(got.dev, got.page) && got.slots === 2 && /Loaded 2 reels/.test(await words(page)),
         "Load: the FM-1 has the page's bank byte for byte (laid out for W3), and the page says so", `${got.dev.length} B; ${got.slots}; ${await words(page)}`);
   const loaded = got.page;
+  {
+    const w = await words(page), how = await txt(page, "#play-how"), first = (await state(page)).reels[0].name;
+    check(/PRESET/.test(w) && /past 80/.test(w) && w.includes("81 " + first) && /81 and 82/.test(w),
+          "Load: the page then says how to reach the reels on the FM-1 (PRESET past 80, 81 and its name)", w);
+    check(await page.locator("#play-how").isVisible() && /PRESET/.test(how) && /past 80/.test(how) && how.includes("81 " + first) && /lowest F/.test(how),
+          "the tape's panel keeps the steps to play a reel on the FM-1 in view", how.replace(/\s+/g, " ").slice(0, 200));
+    const nums = await page.locator("#reels .slot").allTextContents();
+    check(nums.join() === "81,82", "each reel in the list has its sound's number on the FM-1 (81, 82)", nums.join());
+  }
   await press(page, "#load");
   await linkDone(page);
   check(!(await page.locator("#link-ask").isVisible()) && await fm1(() => window.fm1.fresh) === 2 && /Loaded 2 reels/.test(await words(page)),

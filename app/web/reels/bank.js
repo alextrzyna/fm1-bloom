@@ -181,6 +181,52 @@ export function autoSlices(x, rate, most = 16) {
   return cuts;
 }
 
+// The same rule for a sound with noise under it (an old film's hiss, hum and crackle), which the rule above hears as
+// never pausing. The level a pause must fall under is the plain rule's (a part of the loudest) or, when the noise is
+// above that, two and a half times the noise floor (8 dB over it), and never more than half the loudest. The floor is
+// the level the quietest sixth of the sound stays under. A click shorter than 25 ms does not end a pause. On a clean
+// sound the cuts are the plain rule's. Returns the cuts and what it heard: { cuts, top, floor, limit } (levels 0..1).
+export function pauseSlices(x, rate, most = 16) {
+  const n = x.length, w = Math.max(1, Math.trunc(rate * 0.01)), lead = (w - 1) >> 1;
+  const env = new Float64Array(n);
+  let top = 0;
+  for (let i = 0; i < n; i++) {                  // (the plain rule's 10 ms window)
+    const m = i + lead, lo = Math.max(0, m - w + 1), hi = Math.min(n - 1, m);
+    let sum = 0;
+    for (let j = lo; j <= hi; j++) sum += x[j] * x[j] / w;
+    env[i] = Math.sqrt(sum);
+    if (env[i] > top) top = env[i];
+  }
+  const some = [];
+  for (let i = w; i + w < n; i += Math.max(1, w >> 1)) some.push(env[i]);     // (not the ends: the window runs off them)
+  some.sort((p, q) => p - q);
+  const floor = some.length ? some[Math.trunc(some.length * 0.15)] : 0;
+  const limit = Math.max(top * 0.045, Math.min(floor * 2.5, top * 0.5), 1e-4);
+  const gap = Math.trunc(rate * 0.11), back = Math.trunc(rate * 0.012), click = Math.trunc(rate * 0.025);
+  const cuts = [0];
+  let i = 0;
+  while (i < n) {
+    if (env[i] < limit) {
+      let j = i;
+      for (;;) {
+        while (j < n && env[j] < limit) j++;
+        let k = j;                               // a short rise with the pause going on after it: a click, not the sound
+        while (k < n && k - j < click && env[k] >= limit) k++;
+        if (k >= n || k === j || env[k] >= limit) break;
+        j = k;
+      }
+      if (j - i >= gap && j < n && i > 0) cuts.push(Math.max(0, j - back));
+      i = j;
+    } else i++;
+  }
+  while (cuts.length > most) {
+    let at = 0;
+    for (let d = 1; d + 1 < cuts.length; d++) if (cuts[d + 1] - cuts[d] < cuts[at + 1] - cuts[at]) at = d;
+    cuts.splice(at + 1, 1);
+  }
+  return { cuts, top, floor, limit };
+}
+
 // ---- CRC-32 (zlib's) ---------------------------------------------------------------------------------------------
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
