@@ -9,7 +9,7 @@ freeze, and tape wow. There is no FM in it.
 
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
 
-**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Try it in the browser](https://alextrzyna.github.io/fm1-bloom/emu/) · [Demo track](docs/demo/bloom-demo.mp3) · [Second demo](docs/demo/bloom-demo-2.mp3) · [Video](https://www.youtube.com/watch?v=eA-KV1zMHdk) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
+**[Install](https://alextrzyna.github.io/fm1-bloom/install/) · [Try it in the browser](https://alextrzyna.github.io/fm1-bloom/emu/) · [Reels](https://alextrzyna.github.io/fm1-bloom/reels/) · [Demo track](docs/demo/bloom-demo.mp3) · [Second demo](docs/demo/bloom-demo-2.mp3) · [Video](https://www.youtube.com/watch?v=eA-KV1zMHdk) · [Manual](app/docs/MANUAL.md) · [MIDI](app/docs/MANUAL.md#midi) · [Releases](https://github.com/alextrzyna/fm1-bloom/releases)**
 
 ![BLOOM's screen with four sounds: a bowed gong, a steel string, a glass harp and the tape deck. Each shows sand on a vibrating plate in the sound's own colour.](docs/img/hero.png)
 
@@ -56,7 +56,7 @@ made of pitch bend. It is one MIDI stream again, recorded from the simulator.
 - **Velocity and pressure from the FM-1's own keys.** Pressure is the bow.
 - **Fracture delay:** a tempo delay whose repeats can break into pitched grains.
 - **A room** from small to very large, with a freeze on the FX button.
-- **Your own reels:** a web page ([Reels](app/web/reels/index.html), with the site) takes a sound from a file, the
+- **Your own reels:** a web page, [Reels](https://alextrzyna.github.io/fm1-bloom/reels/), takes a sound from a file, the
   microphone or the Internet Archive, trims it, cuts it into slices and lets you wear it down as you choose (a third
   of the rate and four bits are allowed): the tape holds about 13 seconds at the films' quality and up to about a
   minute at its most worn. You hear it as the FM-1 will, and load it onto the FM-1 over USB from Chrome or Edge. See

@@ -152,7 +152,7 @@ The films' words are in [SOURCES.md](../samples/SOURCES.md).
 
 ### Your own reels
 
-The tape can play sounds you bring: a word, a phrase, a noise. You make them on the [Reels page](../reels/) and
+The tape can play sounds you bring: a word, a phrase, a noise. You make them on the [Reels page](https://alextrzyna.github.io/fm1-bloom/reels/) and
 load them onto the FM-1 over USB. The page makes the reels, shows what they will sound like and loads them. Nothing
 leaves your computer, except what you ask the Internet Archive for.
 
