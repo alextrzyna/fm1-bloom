@@ -36,7 +36,7 @@ At power-on the name is written in sand and shaken into the first sound's figure
 | ARP | The arpeggiator on and off. The button stays lit while it is on |
 | FX | Freeze the room: what is in it rings on without end. Press again to let it go. The button stays lit |
 | PLAY | Start and stop the sequencer |
-| REC | Record what you play into the sequencer. Hold it to clear a track. Held with HOME for two seconds: the open project is cleared |
+| REC | Record what you play into the sequencer. Hold it to clear a track. Held with HOME for two seconds, and again when it asks: the open project is cleared |
 | SEQ | The sequencer's view, then the song's: [the sequencer](#the-sequencer) |
 | GLO | Held, with the first six white keys: mute tracks |
 | HOME | Tapped: the plate shows every part, one sound, or whichever suits. Held, with the first four white keys: open project 1 to 4; with the fifth: the demo song |
@@ -159,7 +159,8 @@ while the song plays): you are in project 1, empty. **EDIT** takes you to the so
 this chapter describes. Look through its patterns and its song, change anything; none of it is kept, and it is as
 it was the next time you open it. HOME and one of the first four keys takes you back to your own projects.
 
-**Starting over.** Hold **HOME** and **REC** together for two seconds, with the sequencer stopped: the open project is
+**Starting over.** Hold **HOME** and **REC** together for two seconds, with the sequencer stopped: the screen asks
+CLEAR PROJECT n? HOLD AGAIN. Let go and hold the two again within eight seconds, and the open project is
 emptied (every pattern, its locks, the song, the tempo, the tracks' sounds and mix) and saved so. The screen says
 PROJECT n CLEARED. There is no undo. The other projects are not touched. In the demo the same hold
 does not clear anything: it takes you back to your own project.

@@ -1,0 +1,25 @@
+# the tape's REVERSE is one way or the other: a step's lock of it flips with one detent
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 5
+wait 60
+expect track 6
+tapkey w8
+key w8 down 100
+wait 100
+tap EDIT
+wait 60
+expect lockpg 1
+turn K3 1
+wait 60
+expect lockv2 99
+turn K3 -1
+wait 60
+expect lockv2 0
+turn K3 3
+wait 60
+expect lockv2 99
+key w8 up
+wait 100

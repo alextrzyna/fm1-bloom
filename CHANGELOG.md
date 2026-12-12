@@ -1,5 +1,17 @@
 # Changelog
 
+## Next (not released)
+
+- **Clearing a project asks first.** HOME and REC held for two seconds now says CLEAR PROJECT n? HOLD AGAIN, and
+  only a second hold within eight seconds clears it. Leaving the demo with the same hold is as it was.
+- **0.5 and locks:** a project that 0.5 opens and saves again loses its locks (0.5 does not know them). Its steps
+  and everything else are kept.
+- The tape's REVERSE lock flips with one detent (it took up to fifty).
+- A step that plays another sound starts its SPACE lock from the track's room send, which is what it plays with.
+- A step's other sound is not counted or dotted while the track plays a kit or a tape sound, which ignores it.
+- Under the hood: the lock list is written in an order the compiler must keep, a project's lock counts are loaded
+  after their records, and clearing a step takes its locks from the pattern the step is in.
+
 ## 0.6 (beta)
 
 - **Locks.** A step can have its own sound. Hold a step and press EDIT: the knobs are the sound's settings for that

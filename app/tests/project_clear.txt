@@ -1,4 +1,4 @@
-# HOME and REC held for two seconds: the open project is emptied (its steps, locks, song, tempo, sounds, mix), and
+# HOME and REC held for two seconds, and again when it asks: the open project is emptied (its steps, locks, song, tempo, sounds, mix), and
 # saved so. Not while it plays, not by a short hold, not another project; in the demo the same hold leaves it.
 master 4096
 wait 2800
@@ -64,7 +64,30 @@ release HOME
 wait 100
 expect steps 1
 expect tempo 130
-# two seconds: cleared
+# two seconds: it asks, and nothing is cleared
+press HOME
+press REC
+wait 2300
+release REC
+release HOME
+wait 200
+said CLEAR PROJECT 1? HOLD AGAIN
+unsaid PROJECT 1 CLEARED
+expect steps 1
+expect tempo 130
+# left alone, the question lapses: the next hold asks again
+wait 9000
+listen
+press HOME
+press REC
+wait 2300
+release REC
+release HOME
+wait 200
+said CLEAR PROJECT 1? HOLD AGAIN
+unsaid PROJECT 1 CLEARED
+expect steps 1
+# held again while it asks: cleared
 press HOME
 press REC
 wait 2300
@@ -126,3 +149,33 @@ release HOME
 wait 800
 expect project 5
 expect locks 2
+# the question is about the project that was open: answered in another, it asks again there
+press HOME
+tapkey w1
+release HOME
+wait 500
+expect project 2
+listen
+press HOME
+press REC
+wait 2300
+release REC
+release HOME
+wait 200
+said CLEAR PROJECT 2? HOLD AGAIN
+press HOME
+tapkey w2
+release HOME
+wait 500
+expect project 3
+tapkey w3
+expect steps 1
+listen
+press HOME
+press REC
+wait 2300
+release REC
+release HOME
+wait 200
+said CLEAR PROJECT 3? HOLD AGAIN
+expect steps 1

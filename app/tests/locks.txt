@@ -156,7 +156,7 @@ turn K3 -120
 wait 60
 turn K3 1
 wait 60
-expect lockv2 1
+expect lockv2 99
 turn K4 3
 wait 60
 expect steplocks 1

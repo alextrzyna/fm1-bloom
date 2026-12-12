@@ -1,0 +1,36 @@
+# a step that plays another sound keeps the track's own room send: its mix page starts SPACE from the track's
+# sound, not from the sound it swapped in (the first detent is 2 from there)
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 3
+wait 60
+expect track 4
+tapkey w0
+tapkey w8
+# the first step, not swapped: one detent from the track's own
+key w0 down 100
+wait 100
+tap ENV
+wait 60
+expect lockpg 3
+turn K3 1
+wait 60
+expect lockv9 34
+key w0 up
+wait 100
+# the ninth plays another sound: the same start
+key w8 down 100
+wait 100
+turn PRESET -23
+wait 100
+expect lockv12 3
+tap ENV
+wait 60
+expect lockpg 3
+turn K3 1
+wait 60
+expect lockv9 34
+key w8 up
+wait 100

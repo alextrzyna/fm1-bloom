@@ -12,9 +12,10 @@ const ctx = await browser.newContext({ viewport: { width: 1100, height: 1300 } }
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-// (reader/words.js is the optional spoken voice, from a separate project: the page does without it)
-page.on("response", (r) => { if (r.status() >= 400 && !r.url().endsWith("reader/words.js")) errors.push(r.status() + " " + r.url()); });
-const saidText = () => page.evaluate(() => document.getElementById("said").textContent);
+// (reader/words.js is the optional spoken voice, from a separate project: the page does without it; with it, the
+// page asks for the app's words, which only the made site has, and writes what is said in small letters)
+page.on("response", (r) => { if (r.status() >= 400 && !r.url().endsWith("reader/words.js") && !/\/words\/[0-9a-f]+\.json$/.test(r.url())) errors.push(r.status() + " " + r.url()); });
+const saidText = () => page.evaluate(() => document.getElementById("said").textContent.toUpperCase());
 const sleep = (ms) => page.waitForTimeout(ms);
 
 async function switchOn() {
@@ -246,9 +247,11 @@ check((await row(1)) === 3 && (await lit(BT.SAVE)), "three steps in project 2: S
 await shot("08-project-2");
 await sleep(3800);
 check(!(await lit(BT.SAVE)), "three seconds later it has saved itself: the light goes out");
-// HOME and REC held for two seconds: the open project is cleared (and only it)
+// HOME and REC held for two seconds, and again when it asks: the open project is cleared (and only it)
 await latch("btn", "HOME"); await latch("btn", "REC"); await sleep(2500); await latch("btn", "REC"); await latch("btn", "HOME"); await sleep(500);
-check((await saidText()) === "PROJECT 2 CLEARED" && (await row(1)) === 0, "HOME and REC held: project 2 is cleared", JSON.stringify(await saidText()) + " " + (await row(1)));
+check((await saidText()) === "CLEAR PROJECT 2? HOLD AGAIN" && (await row(1)) > 0, "HOME and REC held: it asks, and project 2 is as it was", JSON.stringify(await saidText()) + " " + (await row(1)));
+await latch("btn", "HOME"); await latch("btn", "REC"); await sleep(2500); await latch("btn", "REC"); await latch("btn", "HOME"); await sleep(500);
+check((await saidText()) === "PROJECT 2 CLEARED" && (await row(1)) === 0, "HOME and REC held again: project 2 is cleared", JSON.stringify(await saidText()) + " " + (await row(1)));
 for (const i of [1, 5, 9]) await white(i);          // (its three steps again, for the reload check below)
 await sleep(3800);
 // the demo: HOME and the fifth white key; its steps carry locks (a held locked step's lock page says so), and it plays

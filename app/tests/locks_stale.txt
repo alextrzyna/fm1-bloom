@@ -1,0 +1,37 @@
+# a step's other sound means nothing once the track plays a kit (which plays on every step): the step no longer
+# counts it or shows its dot; back on a sound that can be swapped, it does again
+master 4096
+wait 2800
+tap SEQ
+wait 100
+turn ALGO 3
+wait 60
+expect track 4
+tapkey w8
+key w8 down 100
+wait 100
+turn PRESET -23
+wait 100
+expect lockv12 3
+expect steplocks 1
+key w8 up
+wait 100
+expect patch 27
+turn PRESET 27
+wait 200
+expect patch 54
+expect model 4
+expect steplocks 0
+turn PRESET -27
+wait 200
+expect patch 27
+expect steplocks 1
+# and while it means nothing, clearing the step still takes it away
+turn PRESET 27
+wait 200
+expect steplocks 0
+expect locks 1
+tapkey w8
+wait 100
+expect steps 0
+expect locks 0
