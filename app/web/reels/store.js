@@ -22,7 +22,7 @@ export function keepable(r) {
   const pcm = new Int16Array(b - a), off = a / rate;
   for (let i = 0; i < pcm.length; i++) {
     const v = r.src.pcm[a + i];
-    pcm[i] = v >= 1 ? 32767 : v <= -1 ? -32768 : Math.round(v * 32767);
+    pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32768)));   // (by 32768: a 16-bit file's samples come back as they were)
   }
   return { name: r.name, rate: r.rate, shift: r.shift, gain: r.gain, normalise: r.normalise, fadeIn: r.fadeIn, fadeOut: r.fadeOut,
            auto: r.auto, t0: r.t0 - off, t1: r.t1 - off, cuts: r.cuts.map((c) => c - off), src: { rate, pcm } };
@@ -36,7 +36,7 @@ function workable(k) {
   if (!(Number.isFinite(rate) && rate >= 3000 && rate <= 48000) || !(src.pcm instanceof Int16Array) || src.pcm.length < 1 || src.pcm.length > MOST)
     return null;
   const pcm = new Float32Array(k.src.pcm.length);
-  for (let i = 0; i < pcm.length; i++) pcm[i] = k.src.pcm[i] / 32767;
+  for (let i = 0; i < pcm.length; i++) pcm[i] = k.src.pcm[i] / 32768;
   return { ...k, src: { rate: k.src.rate, pcm } };
 }
 const nameOf = (k) => String((k && typeof k === "object" && k.name) || "a reel");

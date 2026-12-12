@@ -44,7 +44,7 @@ function fromKept(k, fixed) {
   const dur = k.src.pcm.length / k.src.rate, said = [], num = (v) => typeof v === "number" && Number.isFinite(v);
   const pick = (v, ok, dflt, what) => { if (ok(v)) return v; said.push(what); return dflt; };
   const raw = typeof k.name === "string" ? k.name : "", name = cleanName(raw).trim();
-  if (name !== raw.trim()) said.push("its name");
+  if (name !== raw.toUpperCase().trim()) said.push("its name");   // (not for small letters or spaces at its ends)
   const o = {
     rate: pick(k.rate, (v) => [1, 2, 3].includes(v), 1, "its rate"),
     shift: pick(k.shift, (v) => [0, 2, 3, 4].includes(v), 0, "its depth"),
@@ -54,7 +54,11 @@ function fromKept(k, fixed) {
     normalise: pick(k.normalise, (v) => typeof v === "boolean", true, "its normalising"),
     auto: pick(k.auto, (v) => typeof v === "boolean", true, "its cuts"),
   };
-  if (num(k.t0) && num(k.t1) && k.t0 >= 0 && k.t1 <= dur && k.t1 - k.t0 >= 0.01) { o.t0 = k.t0; o.t1 = k.t1; }
+  // (store.js moves the times by the margin it cut off, so an end at the sound's end may come back a rounding past it)
+  const ROUNDING = 1e-6;
+  if (num(k.t0) && num(k.t1) && k.t0 >= -ROUNDING && k.t1 <= dur + ROUNDING && k.t1 - k.t0 >= 0.01) {
+    o.t0 = Math.max(0, k.t0); o.t1 = Math.min(dur, k.t1);
+  }
   else { o.t0 = 0; o.t1 = dur; said.push("its trim"); }
   const cuts = Array.isArray(k.cuts) ? k.cuts : [];
   o.cuts = [...new Set(cuts.filter((c) => num(c) && c > o.t0 + 0.005 && c < o.t1 - 0.005))].sort((a, b) => a - b).slice(0, MOST_SLICES - 1);
@@ -673,7 +677,9 @@ function take(lib, from) {
   sel = reels.length ? Math.min(Math.max(0, s), reels.length - 1) : -1;
   update();
   reels.forEach(remake);
-  say(left.length ? `Left out of ${from}: ${left.join(", ")} (its sound could not be used, or there were more than eight).` : "",
+  const short = (n) => (n.length > 24 ? n.slice(0, 23) + "…" : n);
+  const named = left.length > 3 ? `${left.length} reels (${left.slice(0, 3).map(short).join(", ")} and ${left.length - 3} more)` : left.map(short).join(", ");
+  say(left.length ? `Left out of ${from}: ${named}. A sound that could not be used, or more than eight reels.` : "",
       fixed.length ? `Put right from ${from}: ${fixed.join("; ")}.` : "");
 }
 

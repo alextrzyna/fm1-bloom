@@ -225,6 +225,45 @@ function reelsFile(name, reels) {
   check(errors.length === 0 && (await state(page)).reels.length === n + 1, "the page still takes a sound after it", errors.join(" | "));
   await ctx.close();
 }
+// a reel trimmed from past 1 s to the very end of its sound (96,679 samples at 48 kHz: there, a second of margin taken
+// off by store.js puts the end a rounding past the kept sound's), saved and reloaded: the same bank, byte for byte, the
+// same trim and cuts (as times from the trim's start: the kept sound starts a second before it), and nothing "put right"
+{
+  const { page, ctx, errors } = await open();
+  await page.evaluate(() => window.reelsPage.addAudio(Float32Array.from({ length: 96679 }, (_, i) => {
+    const t = i / 48000, on = [0.3, 1.3].some((a) => t > a && t < a + 0.35);
+    return on ? Math.round(16384 * Math.sin(2 * Math.PI * 300 * t)) / 32768 : 0;   // (16-bit samples, as from a file)
+  }), 48000, "round.wav"));
+  await settle(page, 1);
+  await page.focus("#trim-l");
+  for (let k = 0; k < 11; k++) await page.keyboard.press("Shift+ArrowRight");
+  await page.waitForTimeout(500);
+  await page.waitForFunction(() => { const s = window.reelsPage.state(); return s.ready && s.saved; }, null, { timeout: 10000 });
+  const before = await page.evaluate(() => ({ s: window.reelsPage.state().reels[0], b: Array.from(window.reelsPage.bank()) }));
+  await page.reload();
+  await settle(page, 1);
+  const after = await page.evaluate(() => ({ s: window.reelsPage.state().reels[0], b: Array.from(window.reelsPage.bank() || []) }));
+  const words = (await page.textContent("#alert")) + " " + (await page.textContent("#note"));
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  check(before.s.t0 > 1 && near(before.s.t1, 96679 / 48000) && after.b.length === before.b.length && after.b.every((v, i) => v === before.b[i]) &&
+        near(after.s.t1 - after.s.t0, before.s.t1 - before.s.t0) && after.s.cuts.length === before.s.cuts.length &&
+        after.s.cuts.every((c, i) => near(c - after.s.t0, before.s.cuts[i] - before.s.t0)) && !/Put right/.test(words) && errors.length === 0,
+        "a trim from past 1 s to the sound's end, saved and reloaded: the same bank byte for byte, the same trim, nothing put right",
+        `t0 ${before.s.t0} -> ${after.s.t0}, t1 ${before.s.t1} -> ${after.s.t1}, bank ${before.b.length} -> ${after.b.length} B; "${words.trim()}"`);
+  await ctx.close();
+}
+// names that only differ in case are not "put right"; a long list of what was left out is said short
+{
+  const { page, ctx, errors } = await open();
+  await page.setInputFiles("#open-file", reelsFile("names.bloomreels", [{ name: "hello" }, { name: "Owl " },
+    ...Array.from({ length: 30 }, (_, i) => ({ name: "A VERY LONG NAME THAT A FILE CAN HOLD " + i, src: { rate: 100 } }))]));
+  await page.waitForFunction(() => { const s = window.reelsPage.state(); return s.reels.length === 2 && s.ready; }, null, { timeout: 10000 }).catch(() => {});
+  const s = await state(page), note = await page.textContent("#note"), alert = await page.textContent("#alert");
+  check(s.reels.map((r) => r.name).join() === "HELLO,OWL" && !/its name/.test(note) && errors.length === 0,
+        "a name only in small letters, or with a space after it: taken as it is, nothing said", `${s.reels.map((r) => r.name).join()}; "${note}"`);
+  check(alert.length > 0 && alert.length <= 300 && /30/.test(alert), "thirty reels left out: said in a line, with how many", `${alert.length} characters: "${alert}"`);
+  await ctx.close();
+}
 for (const [what, value] of [
   ["a kept reel with a bad rate, depth, name and times, and one with no sound", "reels"],
   ["a kept library that is not one at all", "junk"]]) {
