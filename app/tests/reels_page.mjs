@@ -1032,6 +1032,11 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
     await press(page, "#go-emu");
     await page.waitForTimeout(800);
     const front = await emu.evaluate(() => ({ same: window.sameTab === 1, seen: document.visibilityState, focus: document.hasFocus() }));
+    // pressed again: the tab is addressed anew each time (the browser brings a tab forward only when its address changes)
+    const at1 = emu.url();
+    await page.bringToFront(); await press(page, "#go-emu"); await page.waitForTimeout(800);
+    const at2 = emu.url(), still = await emu.evaluate(() => window.sameTab === 1);
+    check(at1 !== at2 && still && ctx.pages().length === tabs, "Go to the emulator pressed a second time addresses the tab anew, still the same tab", `${at1} then ${at2}`);
     check(offered && ctx.pages().length === tabs && front.same, "after a load into the emulator, Go to the emulator shows its tab (the same one, not loaded again)",
           `offered ${offered}, ${ctx.pages().length} tabs (were ${tabs}), ${JSON.stringify(front)}`);
   }

@@ -975,7 +975,8 @@ async function reach(where) {
 // "#" is the same document, so the tab is shown, not loaded again). One the person opened is not this page's to find.
 let emuTab = null;
 const emuTabOpen = () => !!emuTab && !emuTab.closed;
-function goEmu() { if (emuTabOpen()) { emuTab.focus(); window.open("../emu/#", "bloom-emu"); } else $("go-emu").hidden = true; }
+let emuGone = 0;                                 // (a new "#n" each time: a browser brings the tab forward only when its address changes)
+function goEmu() { if (emuTabOpen()) { emuTab.focus(); window.open("../emu/#" + (++emuGone), "bloom-emu"); } else $("go-emu").hidden = true; }
 
 function loadTo(where) {
   if (lk.busy || !window.reelsPage.bank()) return;
