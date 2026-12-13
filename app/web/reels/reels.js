@@ -971,11 +971,17 @@ async function reach(where) {
 
 // Load (onto the FM-1) or Try in the emulator: found first (the meter takes its room), told what a load does the
 // first time this visit, then sent. With no emulator running one is opened in a new tab, and waited for
+// the emulator's tab, when this page opened it: "Go to the emulator" brings it forward (its address with an empty
+// "#" is the same document, so the tab is shown, not loaded again). One the person opened is not this page's to find.
+let emuTab = null;
+const emuTabOpen = () => !!emuTab && !emuTab.closed;
+function goEmu() { if (emuTabOpen()) { emuTab.focus(); window.open("../emu/#", "bloom-emu"); } else $("go-emu").hidden = true; }
+
 function loadTo(where) {
   if (lk.busy || !window.reelsPage.bank()) return;
   let opened = null;
   if (where === "emu" && !emuHere()) {
-    opened = window.open("../emu/", "bloom-emu");  // (now, while the click lets a page open one)
+    opened = emuTab = window.open("../emu/", "bloom-emu");  // (now, while the click lets a page open one)
     if (!opened) return linkSay("", "Open the emulator in another tab of this site (Emulator, at the top), switch it on, then press Try in the emulator again.");
   }
   linkRun(async () => {
@@ -1005,8 +1011,10 @@ async function send(where, bytes, n) {
   progress(0, bytes.length);
   lk.sending = true;
   try { await linkTo(where).load(bytes, progress); } finally { lk.sending = false; }
+  if (where === "emu") $("go-emu").hidden = !emuTabOpen();
   return `Loaded ${reelWord(n)} ${ONTO[where]}. To play ${n > 1 ? "them" : "it"}: turn PRESET up past 80. The next sound is 81 ${nameOf(reels[0], 0)}` +
-         `${n > 2 ? `, and the rest follow, to ${80 + n}` : n > 1 ? `; your reels are 81 and 82` : ""}.`;
+         `${n > 2 ? `, and the rest follow, to ${80 + n}` : n > 1 ? `; your reels are 81 and 82` : ""}.` +
+         (where !== "emu" ? "" : emuTabOpen() ? " Go to the emulator shows its tab." : " The emulator is in another tab of this browser.");
 }
 
 // Read: the bank there, checked as TAPE checks it, its reels in place of the library's (asked first)
@@ -1046,6 +1054,7 @@ function clearThere() {
 function linkControls() {
   $("load").addEventListener("click", () => loadTo("fm1"));
   $("try-emu").addEventListener("click", () => loadTo("emu"));
+  $("go-emu").addEventListener("click", goEmu);
   $("link-go").addEventListener("click", () => {
     const where = lk.waiting, bytes = window.reelsPage.bank();
     $("link-ask").hidden = true;

@@ -1025,6 +1025,15 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
     await page.waitForFunction(() => /Loaded 2 reels into the emulator/.test(document.querySelector("#link-status").textContent), null, { timeout: 30000 }).catch(() => {});
     ok = emu.url() === EMU && /new tab/.test(waiting) && /Loaded 2 reels into the emulator/.test(await words(page)) && !(await page.locator("#link-ask").isVisible());
     console.log(`     (${emu.url()}; "${waiting.trim()}")`);
+    // back on the page, "Go to the emulator" brings that tab forward: the same tab, not loaded again, no second one
+    await page.bringToFront();
+    await emu.evaluate(() => { window.sameTab = 1; });
+    const tabs = ctx.pages().length, offered = await page.locator("#go-emu").isVisible();
+    await press(page, "#go-emu");
+    await page.waitForTimeout(800);
+    const front = await emu.evaluate(() => ({ same: window.sameTab === 1, seen: document.visibilityState, focus: document.hasFocus() }));
+    check(offered && ctx.pages().length === tabs && front.same, "after a load into the emulator, Go to the emulator shows its tab (the same one, not loaded again)",
+          `offered ${offered}, ${ctx.pages().length} tabs (were ${tabs}), ${JSON.stringify(front)}`);
   }
   check(ok && errors.length === 0, "no emulator running: Try in the emulator opens ../emu/, waits for it to be switched on, and loads", `${await words(page)} ${errors.join(" | ")}`);
   await ctx.close();
