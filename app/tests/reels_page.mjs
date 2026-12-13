@@ -1082,9 +1082,11 @@ Boy,
 just look at those stars.
 `;
 const SEARCH = {
-  stars: [{ identifier: ARC.id, title: ARC.title, year: "1955", licenseurl: ARC.pd },
+  stars: [{ identifier: ARC.id, title: ARC.title, year: "1955", licenseurl: ARC.pd, description: "A boy learns the night sky.",
+            shotlist: "CU telescope on a porch.\nLS night sky, the Stars over the ridge.\nMS boy pointing. " + "Pan across the yard. ".repeat(40) },
           { identifier: "Closed1950", title: "Not Free At All", year: "1950", licenseurl: "http://creativecommons.org/licenses/by/4.0/" },
-          { identifier: "FireDrill1951", title: 'Fire <img src=x onerror="window.pwned=1"> Drill', date: "1951-01-01T00:00:00Z", licenseurl: "http://creativecommons.org/publicdomain/mark/1.0/" },
+          { identifier: "FireDrill1951", title: 'Fire <img src=x onerror="window.pwned=1"> Drill', date: "1951-01-01T00:00:00Z", licenseurl: "http://creativecommons.org/publicdomain/mark/1.0/",
+            description: ['Children file out under <b onclick="window.pwned=2">a star</b> chart &amp; a <img src=x onerror="window.pwned=3"> bell.'] },
           { identifier: "Mixed1953", title: "Half Free", year: "1953", licenseurl: [ARC.pd, "http://creativecommons.org/licenses/by/4.0/"] }],
   big: [{ identifier: "BigFilm900", title: "A Very Long Film", year: "1949", licenseurl: ARC.pd },
         { identifier: "BigFilm120", title: "A Long Film", year: "1950", licenseurl: "http://creativecommons.org/publicdomain/zero/1.0/" },
@@ -1208,8 +1210,31 @@ function hz(x, rate = 44117.6) {
   const sent = arc.log.find((l) => l.url.includes("advancedsearch"));
   const params = sent ? [...new globalThis.URL(sent.url).searchParams.keys()] : [];
   check(sent && /collection:prelinger/.test(new globalThis.URL(sent.url).searchParams.get("q")) && /licenseurl/.test(new globalThis.URL(sent.url).searchParams.get("q")) &&
-        params.every((k) => ["q", "fl[]", "rows", "page", "output"].includes(k)),
+        params.every((k) => ["q", "fl[]", "rows", "page", "output", "sort[]"].includes(k)),
         "the search asks for the Prelinger Archives, public domain or CC0, and sends nothing but the words and the fields", sent ? decodeURIComponent(sent.url) : "no search");
+  {
+    // the words are looked for in what describes an item (not in everything archive.org holds about it: its visitors'
+    // reviews say "five stars" of a film about posture), and each result shows where they are
+    const q = sent ? new globalThis.URL(sent.url).searchParams.get("q") : "";
+    const named = ["title", "subject", "description", "creator", "shotlist"];
+    check(named.every((f) => q.includes(`${f}:("stars" OR "star")`)) && !/(^|[\s(])stars/.test(q) && !/review/i.test(q),
+          "the search looks for the word, and its singular, in the title, subjects, description, maker and shot list only: never as a bare word, which archive.org also finds in reviews", q);
+    check(sent && new globalThis.URL(sent.url).searchParams.get("sort[]") === "downloads desc", "the results come in one steady order: the most fetched first", sent ? decodeURIComponent(sent.url) : "");
+    const near = await page.evaluate(() => [...document.querySelectorAll("#arc-results li")].map((li) => {
+      const n = li.querySelector(".near"); return n ? { text: n.textContent, marked: [...n.querySelectorAll("mark")].map((m) => m.textContent) } : null; }));
+    check(near[0] && /^Shot list: …?.*night sky, the Stars over the ridge/.test(near[0].text) && near[0].marked.join() === "Stars" && near[0].text.length < 220 && !near[0].text.includes("\n"),
+          "a result whose title lacks the word shows the line of its shot list that has it, the word marked, cut short", JSON.stringify(near[0]));
+    check(near[1] && /^Description: .*under a star chart & a bell\./.test(near[1].text) && near[1].marked.join() === "star" && await page.evaluate(() => !window.pwned && !document.querySelector("#arc-results img, #arc-results b")),
+          "a description that is HTML is shown as its words, its tags gone and never run; the singular is marked too", JSON.stringify(near[1]));
+    const qs = await page.evaluate(async () => { const a = await import("./archive.js"); return [a.query("night  STARS"), a.query("don't -sci-fi- AND \"y\""), a.query("glass", true), a.query(" - ' ")]; });
+    check(/^\(title:\("night" OR "nights"\) OR .*shotlist:\("night" OR "nights"\)\) AND \(title:\("STARS" OR "STAR"\) OR .*\) AND collection:prelinger AND /.test(qs[0]),
+          "two words: each must be in one of those fields, in any order", qs[0]);
+    check(qs[1].includes(`title:("don't" OR "don'ts")`) && qs[1].includes(`title:("sci-fi" OR "sci-fis")`) && qs[1].includes(`title:("AND" OR "ANDs")`) && qs[1].includes(`title:("y" OR "ys")`) && !/ -|- /.test(qs[1]),
+          "words with an apostrophe or a hyphen stay whole; a loose hyphen, a quote, or AND typed as a word cannot change the question", qs[1]);
+    check(qs[2].includes(`title:("glass" OR "glasses")`) && /mediatype:\(movies OR audio\)/.test(qs[2]) && qs[3] === "", "a word ending in s is looked for with -es too; no words, no question", JSON.stringify([qs[2], qs[3]]));
+    check(/titles?.*descri/i.test(await txt(page, "#archive .hint")) && /not .*(said|spoken)/i.test(await txt(page, "#archive .hint")),
+          "the page says what the search reads: titles and descriptions, not what is said", (await txt(page, "#archive .hint")).trim());
+  }
 
   await arcItem(page, ARC.title);
   const media = await txt(page, "#arc-media");

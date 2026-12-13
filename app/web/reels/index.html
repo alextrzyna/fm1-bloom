@@ -82,6 +82,8 @@ button.main, .btn.main { background: var(--accent); color: var(--on-accent); bor
 #arc-results .result:focus-visible, #arc-cues .cue:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 #arc-results .title { display: block; font-weight: 600; overflow-wrap: anywhere; }
 #arc-results .what { display: block; color: var(--muted); font-size: .85rem; }
+#arc-results .near { display: block; font-size: .88rem; margin-top: .15rem; overflow-wrap: anywhere; }
+#arc-results .near mark { background: var(--tint); color: inherit; font-weight: 600; padding: 0 .15em; border-radius: 3px; }
 #arc-more { margin-top: .6rem; }
 .archive .item h3 { font: 600 1.25rem/1.2 "Barlow Semi Condensed", "Barlow", sans-serif; margin: .4rem 0 .2rem; overflow-wrap: anywhere; }
 .archive .item p { margin: .5rem 0 0; }
@@ -254,7 +256,8 @@ legend { font-weight: 600; padding: 0; margin: 0 0 .4rem; }
       <section class="card archive" id="archive" aria-labelledby="arc-h">
         <h2 id="arc-h">Or find one in the archive</h2>
         <p class="hint">BLOOM's films came from the Prelinger Archives on archive.org. Look there, or in all of archive.org's
-          films and sound, for a voice or a noise of your own. Only items marked public domain (or CC0) are offered: many
+          films and sound, for a voice or a noise of your own. The search reads titles, descriptions and shot lists,
+          not what is said: open an item to find words in its transcript. Only items marked public domain (or CC0) are offered: many
           others there are free to use but not marked so, and they are left out. archive.org is sent the words you search
           for and the names of what you open, nothing else.</p>
         <form id="arc-form" class="row" role="search" aria-label="The archive">

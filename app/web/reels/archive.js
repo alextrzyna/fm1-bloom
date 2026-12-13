@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // The Reels page's archive: sound found on archive.org, as BLOOM's films were found in the Prelinger Archives there.
-//   await search(words, page, wide, signal) -> [{id, title, year, licence}]  (and .total: how many there are in all)
+//   await search(words, page, wide, signal) -> [{id, title, year, licence, near}]  (and .total: how many there are in all)
 //   await item(id) -> {id, title, year, licence, url, files: [{name, format, size, length}], media: file | null, transcript: name | null}
 //   await transcript(id, name) -> [{t0, t1, text}]  (the item's .vtt: its words, timed)
 //   await media(id, file, onProgress, signal) -> ArrayBuffer  (the whole file: archive.org sends no part of one)
@@ -97,14 +97,51 @@ async function json(url, what, signal) {
   catch (e) { throw new ArchiveError("odd", `archive.org's answer for ${what} could not be read.`); }
 }
 
-// words -> the free items they find, 20 a page (page from 1); the Prelinger Archives only, or (wide) all of
-// archive.org's films and sound
+// The words are looked for in what describes an item: its title, subjects, description, maker and (the Prelinger
+// Archives' films have one) shot list. Not as bare words: archive.org then looks in everything it holds about an item,
+// its visitors' reviews too, and a film about posture is found for "stars" because someone gave it five. Named like
+// this archive.org matches a word exactly, so each is asked for with its plural or singular too.
+const FIELDS = [["title", ""], ["subject", "Subject"], ["description", "Description"], ["creator", "Made by"], ["shotlist", "Shot list"]];
+const forms = (w) => [w, /[^s]s$/i.test(w) && w.length > 3 ? w.slice(0, -1) : w + (/(s|x|ch|sh)$/i.test(w) ? "es" : "s")];
+const wordsOf = (words) => String(words).replace(/[^\p{L}\p{N}' -]+/gu, " ").slice(0, 200).split(" ")
+  .map((w) => w.replace(/^['-]+|['-]+$/g, "")).filter(Boolean).slice(0, 8);
+// the question put to archive.org ("" with no words): every word in one of the fields, in the Prelinger Archives or
+// (wide) all of archive.org's films and sound, marked free
+export function query(words, wide = false) {
+  const ws = wordsOf(words);
+  if (!ws.length) return "";
+  const one = (w) => { const v = `(${forms(w).map((f) => `"${f}"`).join(" OR ")})`; return `(${FIELDS.map(([f]) => `${f}:${v}`).join(" OR ")})`; };
+  return `${ws.map(one).join(" AND ")} AND ${wide ? "mediatype:(movies OR audio)" : "collection:prelinger"} AND ${FREE}`;
+}
+// a field as its words: a list joined, tags and line breaks out, cut
+const plain = (v) => (Array.isArray(v) ? v : [v]).filter((x) => typeof x === "string" || typeof x === "number").join(" · ").slice(0, 60000)
+  .replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&")
+  .replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
+// where a result has the words, when its title does not show it: {label, before, word, after}, a few words either
+// side of the first word the title lacks; null when the title has them all (or they are nowhere to be shown)
+function near(d, ws) {
+  const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const res = ws.map((w) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${forms(w).sort((x, y) => y.length - x.length).map(esc).join("|")})(?![\\p{L}\\p{N}])`, "iu"));
+  const title = plain(d.title), lacks = res.filter((re) => !re.test(title));
+  for (const re of lacks) for (const [f, label] of FIELDS.slice(1)) {
+    const t = plain(d[f]), m = re.exec(t);
+    if (!m) continue;
+    let a = Math.max(0, m.index - 70), b = Math.min(t.length, m.index + m[0].length + 90);
+    if (a > 0) a = t.indexOf(" ", a) + 1 || a;
+    if (b < t.length) b = t.lastIndexOf(" ", b) > m.index + m[0].length ? t.lastIndexOf(" ", b) : b;
+    return { label, before: (a > 0 ? "…" : "") + t.slice(a, m.index), word: m[0], after: t.slice(m.index + m[0].length, b) + (b < t.length ? "…" : "") };
+  }
+  return null;
+}
+
+// words -> the free items that have them, 20 a page (page from 1), the most fetched first: [{id, title, year, licence,
+// near}] (near: see above)
 export async function search(words, page = 1, wide = false, signal) {
-  const w = String(words).replace(/[^\p{L}\p{N}' -]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200);
-  if (!w) return Object.assign([], { total: 0 });
-  const q = `(${w}) AND ${wide ? "mediatype:(movies OR audio)" : "collection:prelinger"} AND ${FREE}`;
+  const q = query(words, wide), ws = wordsOf(words);
+  if (!q) return Object.assign([], { total: 0 });
   const p = new URLSearchParams({ q });
-  for (const f of ["identifier", "title", "year", "date", "licenseurl"]) p.append("fl[]", f);
+  for (const f of ["identifier", "title", "year", "date", "licenseurl", "subject", "description", "creator", "shotlist"]) p.append("fl[]", f);
+  p.append("sort[]", "downloads desc");
   p.set("rows", String(ROWS)); p.set("page", String(Math.max(1, page | 0))); p.set("output", "json");
   const a = await json(`${HOST}/advancedsearch.php?${p}`, "the search", signal);
   const docs = a && a.response && Array.isArray(a.response.docs) ? a.response.docs : null;
@@ -112,7 +149,7 @@ export async function search(words, page = 1, wide = false, signal) {
   const out = [];
   for (const d of docs) {
     const id = goodId(d && d.identifier), licence = freeLicence(d && d.licenseurl);
-    if (id && licence) out.push({ id, title: text(d.title) || id, year: yearOf(d), licence });
+    if (id && licence) out.push({ id, title: text(d.title) || id, year: yearOf(d), licence, near: near(d, ws) });
   }
   const total = Number.isFinite(a.response.numFound) ? a.response.numFound : out.length;
   return Object.assign(out, { total, more: page * ROWS < total });

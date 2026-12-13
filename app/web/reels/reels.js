@@ -1148,7 +1148,7 @@ async function arcSearch(more) {
     for (const x of found) $("arc-results").append(resultRow(x));
     const n = $("arc-results").children.length;
     arcSay(n ? `${n === found.total || !found.more ? n : `${n} of ${found.total}`} item${n > 1 ? "s" : ""} marked public domain. Open one to hear what it has.`
-             : `Nothing marked public domain says “${arc.words}”${arc.wide ? "" : " in the Prelinger Archives: try other words, or all of archive.org"}.`);
+             : `Nothing marked public domain has “${arc.words}” in its title or description${arc.wide ? "" : " in the Prelinger Archives: try other words, or all of archive.org"}.`);
     $("arc-more").hidden = !found.more;
   } catch (e) {
     if (arc.searchCtl === ctl) arcSay("", `${e.message} Try again in a moment.`);
@@ -1160,6 +1160,12 @@ function resultRow(x) {
   t.className = "title"; t.textContent = x.title;
   m.className = "what"; m.textContent = [x.year, archive.licenceWord(x.licence)].filter(Boolean).join(" · ");
   b.append(t, m);
+  if (x.near) {                                  // (where it has the words, when the title does not show it)
+    const n = document.createElement("span"), w = document.createElement("mark");
+    n.className = "near"; w.textContent = x.near.word;
+    n.append(`${x.near.label}: ${x.near.before}`, w, x.near.after);
+    b.append(n);
+  }
   b.addEventListener("click", () => arcOpen(x.id));
   li.append(b);
   return li;
