@@ -974,9 +974,13 @@ async function reach(where) {
 // the emulator's tab, when this page opened it: "Go to the emulator" brings it forward (its address with an empty
 // "#" is the same document, so the tab is shown, not loaded again). One the person opened is not this page's to find.
 let emuTab = null;
-const emuTabOpen = () => !!emuTab && !emuTab.closed;
-let emuGone = 0;                                 // (a new "#n" each time: a browser brings the tab forward only when its address changes)
-function goEmu() { if (emuTabOpen()) { emuTab.focus(); window.open("../emu/#" + (++emuGone), "bloom-emu"); } else $("go-emu").hidden = true; }
+// (a new "#n" each time: a browser brings the tab forward only when its address changes. After this page is loaded
+// again it no longer holds the tab, but the browser still finds it by its name; an emulator the person opened
+// themselves has no name, so a new tab opens, which has the same reels once switched on: they are kept in the browser)
+function goEmu() {
+  const w = window.open("../emu/#" + Date.now().toString(36), "bloom-emu");
+  if (w) { emuTab = w; w.focus(); }
+}
 
 function loadTo(where) {
   if (lk.busy || !window.reelsPage.bank()) return;
@@ -1012,10 +1016,10 @@ async function send(where, bytes, n) {
   progress(0, bytes.length);
   lk.sending = true;
   try { await linkTo(where).load(bytes, progress); } finally { lk.sending = false; }
-  if (where === "emu") $("go-emu").hidden = !emuTabOpen();
+  if (where === "emu") $("go-emu").hidden = false;
   return `Loaded ${reelWord(n)} ${ONTO[where]}. To play ${n > 1 ? "them" : "it"}: turn PRESET up past 80. The next sound is 81 ${nameOf(reels[0], 0)}` +
          `${n > 2 ? `, and the rest follow, to ${80 + n}` : n > 1 ? `; your reels are 81 and 82` : ""}.` +
-         (where !== "emu" ? "" : emuTabOpen() ? " Go to the emulator shows its tab." : " The emulator is in another tab of this browser.");
+         (where === "emu" ? " Go to the emulator shows it." : "");
 }
 
 // Read: the bank there, checked as TAPE checks it, its reels in place of the library's (asked first)

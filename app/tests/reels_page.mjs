@@ -1037,6 +1037,17 @@ for (const [midi, want, what] of [["refuse", /[Aa]llow/, "MIDI not allowed"], ["
     await page.bringToFront(); await press(page, "#go-emu"); await page.waitForTimeout(800);
     const at2 = emu.url(), still = await emu.evaluate(() => window.sameTab === 1);
     check(at1 !== at2 && still && ctx.pages().length === tabs, "Go to the emulator pressed a second time addresses the tab anew, still the same tab", `${at1} then ${at2}`);
+    // the Reels page loaded again (it no longer holds the tab), reels loaded once more: the button is still offered,
+    // and finds the tab this page opened before by its name: the same tab, no second emulator
+    await page.reload();
+    await settle(page, 2);
+    await press(page, "#try-emu");
+    await linkDone(page, 30000);
+    const offered2 = await page.locator("#go-emu").isVisible(), at3 = emu.url();
+    await press(page, "#go-emu"); await page.waitForTimeout(1000);
+    const still2 = await emu.evaluate(() => window.sameTab === 1).catch(() => false);
+    check(offered2 && ctx.pages().length === tabs && still2 && emu.url() !== at3, "after the Reels page is loaded again, Go to the emulator still finds the tab it opened before",
+          `offered ${offered2}, ${ctx.pages().length} tabs (were ${tabs}), same ${still2}, ${at3} then ${emu.url()}; ${await words(page)}`);
     check(offered && ctx.pages().length === tabs && front.same, "after a load into the emulator, Go to the emulator shows its tab (the same one, not loaded again)",
           `offered ${offered}, ${ctx.pages().length} tabs (were ${tabs}), ${JSON.stringify(front)}`);
   }
